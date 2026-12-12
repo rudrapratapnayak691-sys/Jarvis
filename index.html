@@ -1292,59 +1292,7 @@
       init();
     })();
   </script>
-</body>
-  <script>
-(() => {
-  const $ = id => document.getElementById(id);
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return; // browser has no voice input
-
-  const form = $('chat-form'), input = $('message-input'), stopIcon = $('stop-icon');
-  const mic = document.createElement('button');
-  mic.type = 'button';
-  mic.textContent = '🎤';
-  mic.setAttribute('aria-label', 'Voice input');
-  mic.style.cssText = 'padding:6px;font-size:20px;cursor:pointer';
-  form.insertBefore(mic, $('send-btn'));
-
-  const rec = new SR();
-  rec.lang = 'en-IN';
-  let listening = false, fromMic = false, speakReply = false, busy = false;
-
-  const generating = () => !stopIcon.classList.contains('hidden');
-
-  mic.onclick = () => {
-    speechSynthesis.cancel();
-    if (listening) return rec.stop();
-    if (generating()) return;
-    speechSynthesis.speak(new SpeechSynthesisUtterance('')); // unlock audio
-    rec.start();
-  };
-  rec.onstart = () => { listening = true; mic.textContent = '🔴'; };
-  rec.onend = () => { listening = false; mic.textContent = '🎤'; };
-  rec.onresult = e => {
-    input.value = e.results[0][0].transcript;
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    fromMic = true;
-    form.requestSubmit();
-  };
-
-  form.addEventListener('submit', () => { speakReply = fromMic; fromMic = false; }, true);
-
-  new MutationObserver(() => {
-    if (generating()) { busy = true; return; }
-    if (!busy) return;
-    busy = false;
-    if (!speakReply) return;
-    const replies = document.querySelectorAll('#messages-list .markdown-body');
-    if (!replies.length) return;
-    const copy = replies[replies.length - 1].cloneNode(true);
-    copy.querySelectorAll('.think-block, pre').forEach(el => el.remove());
-    const u = new SpeechSynthesisUtterance(copy.textContent);
-    u.lang = 'en-IN';
-    speechSynthesis.speak(u);
-  }).observe(stopIcon, { attributes: true, attributeFilter: ['class'] });
-})();
-    <script src="script.js"></script>
-</script>
+ </body>
+<script src="script.js"></script>
+</html>
 </html>
