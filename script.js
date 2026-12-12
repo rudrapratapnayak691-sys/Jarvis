@@ -120,13 +120,35 @@
   function askForKey(force) {
     if (!force && store.get(LS_ASKED)) return;
     store.set(LS_ASKED, '1');
-    const key = prompt('Paste your ElevenLabs API key for the Jarvis voice.\n(Stored only in this browser. Cancel to use the basic voice.)', store.get(LS_KEY));
-    if (key === null) return;
-    store.set(LS_KEY, key.trim());
-    if (force) {
-      const v = prompt('Voice ID (leave as is for George):', store.get(LS_VOICE) || DEFAULT_VOICE);
-      if (v !== null && v.trim()) store.set(LS_VOICE, v.trim());
-    }
+    openKeyDialog();
+  }
+
+  function openKeyDialog() {
+    if (document.getElementById('jv-key-dlg')) return;
+    const d = document.createElement('div');
+    d.id = 'jv-key-dlg';
+    d.style.cssText = 'position:fixed;inset:0;z-index:10001;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55)';
+    const inp = 'width:100%;box-sizing:border-box;padding:10px;margin:4px 0 12px;border:1px solid #ccc;border-radius:10px;font:14px system-ui,sans-serif;background:#fff;color:#1f1f1f';
+    const btn = 'padding:9px 14px;border:0;border-radius:10px;font:600 14px system-ui,sans-serif;cursor:pointer;';
+    d.innerHTML =
+      '<div style="width:100%;max-width:380px;background:#fff;color:#1f1f1f;border-radius:16px;padding:18px;font:14px system-ui,sans-serif">' +
+      '<div style="font-weight:600;font-size:16px;margin-bottom:12px">Jarvis voice (ElevenLabs)</div>' +
+      '<label>API key</label><input id="jv-k" type="password" autocomplete="off" placeholder="sk_..." style="' + inp + '">' +
+      '<label>Voice ID</label><input id="jv-v" type="text" autocomplete="off" style="' + inp + '">' +
+      '<div style="font-size:12px;color:#666;margin-bottom:12px">Saved only in this browser. Leave the key empty to use the basic voice.</div>' +
+      '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+      '<button id="jv-cancel" type="button" style="' + btn + 'background:#eee;color:#222">Cancel</button>' +
+      '<button id="jv-save" type="button" style="' + btn + 'background:#2563eb;color:#fff">Save</button></div></div>';
+    document.body.appendChild(d);
+    d.querySelector('#jv-k').value = store.get(LS_KEY);
+    d.querySelector('#jv-v').value = store.get(LS_VOICE) || DEFAULT_VOICE;
+    const close = () => d.remove();
+    d.querySelector('#jv-cancel').onclick = close;
+    d.querySelector('#jv-save').onclick = () => {
+      store.set(LS_KEY, d.querySelector('#jv-k').value.trim());
+      store.set(LS_VOICE, d.querySelector('#jv-v').value.trim() || DEFAULT_VOICE);
+      close();
+    };
   }
 
   async function elevenSpeak(text, key) {
@@ -171,6 +193,54 @@
     }
   }
 
+  // ---------- Entry splash screen (helmet) ----------
+  const SPLASH_MS = 2200; // how long it shows; tap it to skip
+  function splash() {
+    if (!document.body) return;
+    const css = document.createElement('style');
+    css.textContent = `
+      #jv-splash { position:fixed; inset:0; z-index:10000; display:flex; flex-direction:column;
+        align-items:center; justify-content:center; gap:26px;
+        background:radial-gradient(circle at 50% 40%, #2a0b0e 0%, #0b0b0f 70%);
+        transition:opacity .6s ease; }
+      #jv-splash.jv-out { opacity:0; pointer-events:none; }
+      #jv-splash .jv-card { width:140px; height:200px; border-radius:24px; overflow:hidden;
+        background:#a8232b; animation:jv-pulse 1.6s ease-in-out infinite alternate; }
+      #jv-splash .jv-card img { width:100%; height:100%; object-fit:cover; display:block; }
+      #jv-splash .jv-title { color:#f5c76a; font:600 14px system-ui,-apple-system,sans-serif;
+        letter-spacing:.45em; padding-left:.45em; animation:jv-fade 1.6s ease-in-out infinite alternate; }
+      #jv-splash .jv-bar { width:120px; height:2px; background:rgba(255,255,255,.15); overflow:hidden; border-radius:2px; }
+      #jv-splash .jv-bar span { display:block; width:40%; height:100%; background:#f5c76a;
+        animation:jv-slide 1.1s ease-in-out infinite; }
+      @keyframes jv-pulse {
+        from { box-shadow:0 0 18px 2px rgba(255,200,80,.30); transform:scale(1); }
+        to   { box-shadow:0 0 55px 12px rgba(255,200,80,.85); transform:scale(1.05); }
+      }
+      @keyframes jv-fade { from { opacity:.55; } to { opacity:1; } }
+      @keyframes jv-slide { from { transform:translateX(-100%); } to { transform:translateX(300%); } }
+      @media (prefers-reduced-motion: reduce) {
+        #jv-splash .jv-card, #jv-splash .jv-title, #jv-splash .jv-bar span { animation:none; }
+      }`;
+    document.head.appendChild(css);
+
+    const box = document.createElement('div');
+    box.id = 'jv-splash';
+    box.innerHTML = '<div class="jv-card"><img src="' + HELMET_IMG + '" alt=""></div>' +
+      '<div class="jv-title">J.A.R.V.I.S</div><div class="jv-bar"><span></span></div>';
+    document.body.appendChild(box);
+
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      box.classList.add('jv-out');
+      setTimeout(() => box.remove(), 700);
+    };
+    box.addEventListener('click', close);
+    setTimeout(close, SPLASH_MS);
+  }
+  splash();
+
   // ---------- Wire everything up ----------
   function init() {
     const $ = id => document.getElementById(id);
@@ -184,6 +254,15 @@
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     let listening = false, fromMic = false, speakReply = ALWAYS_SPEAK, busy = false;
     const generating = () => !stopIcon.classList.contains('hidden');
+
+    const keyBtn = document.createElement('button');
+    keyBtn.type = 'button';
+    keyBtn.textContent = '🔑';
+    keyBtn.title = 'ElevenLabs voice key';
+    keyBtn.setAttribute('aria-label', 'ElevenLabs voice key');
+    keyBtn.style.cssText = 'padding:6px;font-size:18px;flex-shrink:0;cursor:pointer';
+    keyBtn.onclick = openKeyDialog;
+    form.insertBefore(keyBtn, send);
 
     if (SR) {
       const mic = document.createElement('button');
@@ -238,4 +317,4 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
-    
+                   
