@@ -52,8 +52,9 @@
   }
 
   // ---------- Animate while speaking ----------
-  let talkTimer = null;
+  let talkTimer = null, isTalking = false;
   function setTalking(on) {
+    isTalking = on;
     clearInterval(talkTimer);
     const mark = () => {
       document.querySelectorAll('.jv-live').forEach(e => e.classList.remove('jv-live'));
@@ -197,6 +198,7 @@
   const SPLASH_MS = 2200; // how long it shows; tap it to skip
   function splash() {
     if (!document.body) return;
+    try { if (sessionStorage.getItem('jv_skip_splash')) { sessionStorage.removeItem('jv_skip_splash'); return; } } catch (e) {}
     const css = document.createElement('style');
     css.textContent = `
       #jv-splash { position:fixed; inset:0; z-index:10000; display:flex; flex-direction:column;
@@ -241,6 +243,200 @@
   }
   splash();
 
+  // ---------- Action row under each Jarvis reply ----------
+  const ICONS = {
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+    check: '<polyline points="20 6 9 17 4 12"/>',
+    up: '<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>',
+    down: '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>',
+    speak: '<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
+    share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/>',
+    more: '<circle cx="12" cy="5" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="19" r="1.6" fill="currentColor"/>',
+    branch: '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>'
+  };
+  const svg = (name, size) => '<svg width="' + (size || 20) + '" height="' + (size || 20) +
+    '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + ICONS[name] + '</svg>';
+
+  const actionCss = document.createElement('style');
+  actionCss.textContent = `
+    .jv-actions { display:flex; align-items:center; gap:4px; margin-top:10px; }
+    .jv-actions button { background:none; border:0; padding:8px; border-radius:999px; cursor:pointer;
+      color:#6b7280; display:inline-flex; line-height:0; }
+    .dark .jv-actions button { color:#9ca3af; }
+    .jv-actions button:hover { background:rgba(128,128,128,.18); }
+    .jv-actions button.jv-on { color:#2563eb; }
+    .dark .jv-actions button.jv-on { color:#60a5fa; }
+    .jv-actions button.jv-on svg { fill:currentColor; fill-opacity:.2; }
+    .jv-menu { position:fixed; z-index:10002; min-width:220px; background:#fff; color:#1f1f1f;
+      border:1px solid rgba(0,0,0,.1); border-radius:14px; box-shadow:0 8px 30px rgba(0,0,0,.18); padding:6px;
+      font:14px system-ui,-apple-system,sans-serif; }
+    .dark .jv-menu { background:#1e1f20; color:#e3e3e3; border-color:rgba(255,255,255,.1); }
+    .jv-menu button { display:flex; align-items:center; gap:10px; width:100%; background:none; border:0;
+      color:inherit; text-align:left; padding:11px 12px; border-radius:10px; cursor:pointer; font:inherit; }
+    .jv-menu button:hover { background:rgba(128,128,128,.18); }
+    .jv-toast { position:fixed; left:50%; bottom:110px; transform:translateX(-50%); z-index:10003;
+      background:#1f1f1f; color:#fff; padding:9px 16px; border-radius:999px; font:13px system-ui,sans-serif;
+      box-shadow:0 4px 16px rgba(0,0,0,.3); }`;
+  document.head.appendChild(actionCss);
+
+  let toastTimer = null;
+  function toast(msg) {
+    const old = document.querySelector('.jv-toast');
+    if (old) old.remove();
+    const t = document.createElement('div');
+    t.className = 'jv-toast';
+    t.textContent = msg;
+    document.body.appendChild(t);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.remove(), 1800);
+  }
+
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+      document.body.appendChild(ta);
+      ta.focus(); ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  const hash = str => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+  const fullText = body => { const c = body.cloneNode(true); c.querySelectorAll('.think-block').forEach(e => e.remove()); return (c.innerText || c.textContent || '').trim(); };
+  const spokenText = body => { const c = body.cloneNode(true); c.querySelectorAll('.think-block, pre').forEach(e => e.remove()); return (c.textContent || '').trim(); };
+
+  function closeMenu() { const m = document.querySelector('.jv-menu'); if (m) m.remove(); }
+
+  function branchFrom(wrapper, list) {
+    try {
+      const chats = JSON.parse(localStorage.getItem('jarvis_chats_v1') || '[]');
+      const activeId = localStorage.getItem('jarvis_active_chat_id');
+      const chat = chats.find(c => c.id === activeId);
+      const idx = Array.from(list.children).indexOf(wrapper);
+      if (!chat || idx < 0 || !chat.messages || !chat.messages[idx]) throw new Error('no chat');
+      const title = 'Branch: ' + (chat.title || 'Chat');
+      const copy = {
+        id: 'chat_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7),
+        title: title.length > 40 ? title.slice(0, 40) + '...' : title,
+        systemPrompt: chat.systemPrompt || '',
+        messages: chat.messages.slice(0, idx + 1).map(m => ({ role: m.role, content: m.content })),
+        updatedAt: Date.now()
+      };
+      chats.unshift(copy);
+      localStorage.setItem('jarvis_chats_v1', JSON.stringify(chats));
+      localStorage.setItem('jarvis_active_chat_id', copy.id);
+      try { sessionStorage.setItem('jv_skip_splash', '1'); } catch (e) {}
+      location.reload();
+    } catch (e) {
+      toast('Could not branch this chat');
+    }
+  }
+
+  function questionFor(wrapper, fallback) {
+    let p = wrapper.previousElementSibling;
+    while (p) {
+      if (!p.querySelector('.markdown-body')) { const t = (p.textContent || '').trim(); if (t) return t; }
+      p = p.previousElementSibling;
+    }
+    return fallback;
+  }
+
+  function openMenu(btn, wrapper, body, list) {
+    closeMenu();
+    const m = document.createElement('div');
+    m.className = 'jv-menu';
+    m.innerHTML = '<button type="button" data-a="branch">' + svg('branch', 18) + '<span>Branch in new chat</span></button>' +
+      '<button type="button" data-a="search">' + svg('search', 18) + '<span>Search the web</span></button>';
+    document.body.appendChild(m);
+    const r = btn.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
+    let top = r.bottom + 6;
+    if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 6);
+    let left = Math.min(r.right - mw, window.innerWidth - mw - 8);
+    m.style.top = top + 'px';
+    m.style.left = Math.max(8, left) + 'px';
+    m.addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      closeMenu();
+      if (b.dataset.a === 'branch') branchFrom(wrapper, list);
+      else {
+        const q = questionFor(wrapper, fullText(body)).replace(/\s+/g, ' ').slice(0, 200);
+        window.open('https://www.google.com/search?q=' + encodeURIComponent(q), '_blank', 'noopener');
+      }
+    });
+    setTimeout(() => {
+      const off = e => { if (!m.contains(e.target)) { closeMenu(); document.removeEventListener('click', off, true); } };
+      document.addEventListener('click', off, true);
+    }, 0);
+  }
+
+  function buildActions(wrapper, body, list) {
+    const row = document.createElement('div');
+    row.className = 'jv-actions';
+    const key = 'jv_fb_' + hash(fullText(body));
+    const mk = (name, label, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.innerHTML = svg(name);
+      b.addEventListener('click', e => { e.stopPropagation(); fn(b); });
+      row.appendChild(b);
+      return b;
+    };
+
+    mk('copy', 'Copy', async b => {
+      const ok = await copyText(fullText(body));
+      b.innerHTML = svg(ok ? 'check' : 'copy');
+      toast(ok ? 'Copied' : 'Could not copy');
+      setTimeout(() => { b.innerHTML = svg('copy'); }, 1500);
+    });
+
+    const up = mk('up', 'Good response', () => setFb(up.dataset.v === '1' ? '' : 'up'));
+    const down = mk('down', 'Bad response', () => setFb(down.dataset.v === '1' ? '' : 'down'));
+    function setFb(v) {
+      store.set(key, v);
+      up.classList.toggle('jv-on', v === 'up'); up.dataset.v = v === 'up' ? '1' : '';
+      down.classList.toggle('jv-on', v === 'down'); down.dataset.v = v === 'down' ? '1' : '';
+      if (v) toast(v === 'up' ? 'Thanks for the feedback' : 'Feedback noted');
+    }
+    const saved = store.get(key);
+    up.classList.toggle('jv-on', saved === 'up'); up.dataset.v = saved === 'up' ? '1' : '';
+    down.classList.toggle('jv-on', saved === 'down'); down.dataset.v = saved === 'down' ? '1' : '';
+
+    mk('share', 'Share', async () => {
+      const text = fullText(body);
+      if (navigator.share) {
+        try { await navigator.share({ title: 'Jarvis', text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+      }
+      toast((await copyText(text)) ? 'Copied to share' : 'Could not share');
+    });
+
+    const more = mk('more', 'More', b => openMenu(b, wrapper, body, list));
+    return row;
+  }
+
+  let actionsQueued = false;
+  function addActions(list) {
+    if (actionsQueued) return;
+    actionsQueued = true;
+    requestAnimationFrame(() => {
+      actionsQueued = false;
+      Array.from(list.children).forEach(wrapper => {
+        const body = wrapper.querySelector('.markdown-body');
+        if (!body || body.classList.contains('typing-cursor') || body.classList.contains('text-red-600')) return;
+        const holder = body.parentElement;
+        if (holder.querySelector('.jv-actions') || !body.textContent.trim()) return;
+        holder.appendChild(buildActions(wrapper, body, list));
+      });
+    });
+  }
+
   // ---------- Wire everything up ----------
   function init() {
     const $ = id => document.getElementById(id);
@@ -250,6 +446,8 @@
 
     applyHelmet();
     new MutationObserver(applyHelmet).observe(document.body, { childList: true, subtree: true });
+    new MutationObserver(() => addActions(list)).observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    addActions(list);
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     let listening = false, fromMic = false, speakReply = ALWAYS_SPEAK, busy = false;
@@ -317,4 +515,3 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
-                   
