@@ -146,9 +146,32 @@
     await player.play();
   }
 
+  // Make text nice to listen to: no links, emojis, logos or markdown symbols
+  function cleanForSpeech(text) {
+    return String(text || '')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')                 // images
+      .replace(/\[([^\]]*)\]\((?:[^)]*)\)/g, '$1')            // [text](link) -> text
+      .replace(/<https?:\/\/[^>\s]+>/gi, ' ')                 // <https://...>
+      .replace(/\b(?:https?:\/\/|ftp:\/\/|www\.)[^\s<>)\]]+/gi, ' ') // bare links
+      .replace(/`+/g, '')                                     // inline code marks
+      .replace(/^\s{0,3}#{1,6}\s+/gm, '')                     // headings
+      .replace(/^\s*>+\s?/gm, '')                             // quotes
+      .replace(/^\s*[-*+•▪◦‣]\s+/gm, '')                      // bullet markers
+      .replace(/^\s*([-*_=]\s*){3,}$/gm, ' ')                 // divider lines
+      .replace(/[-=]+>|<[-=]+/g, ' ')                         // ascii arrows
+      .replace(/[\p{Extended_Pictographic}\p{Emoji_Presentation}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\uFE0E\uFE0F\u200D\u20E3]/gu, ' ') // emojis, logos, flags
+      .replace(/[\u2190-\u21FF\u2300-\u23FF\u2500-\u27BF\u2900-\u2BFF\u2022\u2023\u25CF\u25CB\u2605\u2606™®©]/g, ' ') // arrows, boxes, shapes, dingbats
+      .replace(/[*_~^|\\<>{}\[\]]/g, ' ')                     // leftover markdown symbols
+      .replace(/([^.!?:;,\s])[ \t]*\n+/g, '$1. ')               // new line = small pause
+      .replace(/\(\s*\)/g, ' ')
+      .replace(/\s+([.,!?;:])/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   let warned = false;
   async function speak(text) {
-    text = trimText(text.replace(/\s+/g, ' ').trim());
+    text = trimText(cleanForSpeech(text));
     if (!text) return;
     const key = store.get(LS_KEY);
     if (!key) return browserSpeak(text);
