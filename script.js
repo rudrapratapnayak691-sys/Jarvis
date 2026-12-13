@@ -189,6 +189,7 @@
   const SPLASH_MS = 2200; // how long it shows; tap it to skip
   function splash() {
     if (!document.body) return;
+    if (/[?&]voice=/.test(location.search)) return;   // opened from the voice shortcut: go straight in
     try { if (sessionStorage.getItem('jv_skip_splash')) { sessionStorage.removeItem('jv_skip_splash'); return; } } catch (e) {}
     const css = document.createElement('style');
     css.textContent = `
@@ -658,6 +659,9 @@
     box.id = 'jv-api-box';
     box.className = 'space-y-4';
     box.innerHTML =
+      '<div><div class="pt-1 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Jarvis app</div>' +
+      '<button type="button" id="jv-install" style="display:none;margin-top:8px" class="px-4 py-2 rounded-xl text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white cursor-pointer">Install Jarvis on this phone</button>' +
+      '<p class="text-[11px] text-gray-400 mt-1">Or use Chrome menu, Install app. Then press and hold the Jarvis icon for Chat with Jarvis.</p></div>' +
       '<div class="pt-1 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Voice, search and pictures</div>' +
       '<div><label for="jv-el-key" class="' + lab + '">ElevenLabs API Key (Jarvis voice)</label>' +
       '<input id="jv-el-key" type="password" autocomplete="off" placeholder="sk_..." class="' + cls + '" />' +
@@ -672,6 +676,13 @@
       '<input id="jv-horde-key" type="text" autocomplete="off" placeholder="0000000000" class="' + cls + '" />' +
       '<p class="' + hint + '">Free key: 0000000000. In the chat, type e.g. "draw a red sports car".</p></div>';
     form.insertBefore(box, form.lastElementChild);
+    box.querySelector('#jv-install').addEventListener('click', async () => {
+      if (!installEvt) return;
+      installEvt.prompt();
+      try { await installEvt.userChoice; } catch (e) {}
+      installEvt = null; refreshInstall();
+    });
+    refreshInstall();
     [['jv-el-key', LS_KEY, ''], ['jv-el-voice', LS_VOICE, DEFAULT_VOICE], ['jv-search-key', LS_SKEY, ''], ['jv-horde-key', LS_HORDE, DEFAULT_HORDE_KEY]].forEach(([id, k, def]) => {
       const el = box.querySelector('#' + id);
       el.value = store.get(k) || def;
@@ -1021,11 +1032,13 @@
     }, 400);
 
     el.addEventListener('click', e => {
+      unlockAudio();   // every tap on this screen lets the phone play Jarvis's voice
       if (e.target.closest('[data-pop], [data-log]')) return;
       const a = e.target.closest('[data-a]');
       const orbHit = e.target.closest('[data-orb]');
       if (orbHit) {
-        if (st.state === 'speak') stopSpeaking();
+        if (st.state === 'idle') resume();
+        else if (st.state === 'speak') stopSpeaking();
         else if (st.muted) toast('Tap the mic button to unmute.', 1800);
         return;
       }
@@ -1051,7 +1064,26 @@
       sendText(t);
     });
 
-    resume();
+    if (ctx.waitForTap) { setState('idle'); cap.textContent = 'Tap the orb to start'; } else resume();
+  }
+
+  // ---------- Install Jarvis as an app + launch shortcuts ----------
+  let installEvt = null;
+  function refreshInstall() {
+    const b = document.getElementById('jv-install');
+    if (b) b.style.display = installEvt ? '' : 'none';
+  }
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; refreshInstall(); });
+  window.addEventListener('appinstalled', () => { installEvt = null; refreshInstall(); toast('Jarvis installed', 2500); });
+
+  function setupApp() {
+    try {
+      const add = (tag, attrs) => { const e = document.createElement(tag); Object.keys(attrs).forEach(k => e.setAttribute(k, attrs[k])); document.head.appendChild(e); };
+      if (!document.querySelector('link[rel="manifest"]')) add('link', { rel: 'manifest', href: 'manifest.json' });
+      if (!document.querySelector('meta[name="theme-color"]')) add('meta', { name: 'theme-color', content: '#0b0b0f' });
+      if (!document.querySelector('link[rel="apple-touch-icon"]')) add('link', { rel: 'apple-touch-icon', href: 'icon-192.png' });
+      if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+    } catch (e) {}
   }
 
   // ---------- Wire everything up ----------
@@ -1065,6 +1097,7 @@
     new MutationObserver(applyHelmet).observe(document.body, { childList: true, subtree: true });
     new MutationObserver(() => { restoreGen(); addActions(list); }).observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     addActions(list);
+    setupApp();
     restoreGen();
     injectApiSettings();
 
@@ -1180,6 +1213,16 @@
       stopSpeaking();
       speakReply = ALWAYS_SPEAK || voiceSend;
     }, true);
+
+    // Launch shortcuts: ...?voice=1 opens voice chat, ...?new=1 starts a fresh chat
+    try {
+      const params = new URLSearchParams(location.search);
+      if (params.get('voice') || params.get('new')) {
+        history.replaceState(null, '', location.pathname + location.hash);
+        if (params.get('new')) { const nb = document.getElementById('new-chat-btn'); if (nb) nb.click(); }
+        if (params.get('voice')) setTimeout(() => startCall({ form, input, generating, waitForTap: true }), 500);
+      }
+    } catch (e) {}
 
     // When the reply finishes streaming, speak it (the text stays on screen)
     new MutationObserver(() => {
