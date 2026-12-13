@@ -317,7 +317,7 @@
       const chats = JSON.parse(localStorage.getItem('jarvis_chats_v1') || '[]');
       const activeId = localStorage.getItem('jarvis_active_chat_id');
       const chat = chats.find(c => c.id === activeId);
-      const idx = Array.from(list.children).indexOf(wrapper);
+      const idx = Array.from(list.children).filter(c => !c.classList.contains('jv-gen')).indexOf(wrapper);
       if (!chat || idx < 0 || !chat.messages || !chat.messages[idx]) throw new Error('no chat');
       const title = 'Branch: ' + (chat.title || 'Chat');
       const copy = {
@@ -437,6 +437,189 @@
     });
   }
 
+  // ---------- Picture generation (AI Horde) ----------
+  const LS_HORDE = 'jarvis_horde_key';
+  const LS_GEN = 'jarvis_gen_v1';
+  const HORDE = 'https://aihorde.net/api/v2/generate';
+  const DEFAULT_HORDE_KEY = '0000000000';
+  // Triggers: "draw a cat", "imagine a castle", "/image a dragon", "generate an image of a robot" ...
+  const DRAW_RE = /^\s*(?:\/(?:image|draw|imagine)|draw(?: me)?|imagine|paint|(?:generate|create|make)(?: me)?(?: an?)? (?:image|picture|photo)(?: of)?)\b\s*[:,\-]?\s*(\S[\s\S]*)$/i;
+
+  const hordeKey = () => store.get(LS_HORDE).trim() || DEFAULT_HORDE_KEY;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const activeChatId = () => store.get('jarvis_active_chat_id');
+  const stateChildren = list => Array.from(list.children).filter(c => !c.classList.contains('jv-gen'));
+
+  let genCache = null;
+  function readGen() {
+    if (!genCache) { try { genCache = JSON.parse(localStorage.getItem(LS_GEN) || '[]'); } catch (e) { genCache = []; } }
+    return genCache;
+  }
+  function writeGen(arr) {
+    arr = arr.slice(-8);
+    while (arr.length) {
+      try { localStorage.setItem(LS_GEN, JSON.stringify(arr)); break; } catch (e) { arr.shift(); }
+    }
+    genCache = arr;
+  }
+
+  function makeGenEls(id, ask, t) {
+    const user = document.createElement('div');
+    user.className = 'jv-gen flex justify-end';
+    user.dataset.gid = id; user.dataset.t = t;
+    const bub = document.createElement('div');
+    bub.className = 'max-w-[85%] sm:max-w-[75%] px-4 py-3 rounded-3xl rounded-br-md bg-[#f0f4f9] dark:bg-[#282a2c] text-sm sm:text-[15px] leading-relaxed whitespace-pre-wrap break-words';
+    bub.textContent = ask;
+    user.appendChild(bub);
+
+    const bot = document.createElement('div');
+    bot.className = 'jv-gen flex items-start gap-3 sm:gap-4 justify-start';
+    bot.dataset.gid = id; bot.dataset.t = t;
+    const av = document.createElement('div');
+    av.className = 'w-7 h-7 rounded-full bg-gradient-to-tr from-blue-500 via-indigo-500 to-purple-500 text-white flex items-center justify-center shrink-0 mt-0.5';
+    const wrap = document.createElement('div');
+    wrap.className = 'flex-1 min-w-0';
+    const head = document.createElement('div');
+    head.className = 'text-xs font-medium text-gray-500 dark:text-gray-400 mb-1';
+    head.textContent = 'Jarvis';
+    const body = document.createElement('div');
+    body.className = 'jv-imgbody text-[#1f1f1f] dark:text-[#e3e3e3] text-[15px] leading-relaxed';
+    wrap.appendChild(head); wrap.appendChild(body);
+    bot.appendChild(av); bot.appendChild(wrap);
+    return { user, bot, body };
+  }
+
+  function showImage(body, rec) {
+    body.innerHTML = '';
+    const intro = document.createElement('div');
+    intro.textContent = 'Here is your picture, sir.';
+    intro.style.marginBottom = '8px';
+    const img = document.createElement('img');
+    img.src = rec.src;
+    img.alt = rec.prompt;
+    img.style.cssText = 'max-width:100%;width:340px;border-radius:14px;display:block';
+    const cap = document.createElement('div');
+    cap.textContent = rec.prompt;
+    cap.style.cssText = 'font-size:12px;opacity:.65;margin:6px 0';
+    const dl = document.createElement('a');
+    dl.textContent = 'Save image';
+    dl.href = rec.src;
+    dl.download = 'jarvis-image.webp';
+    dl.target = '_blank';
+    dl.rel = 'noopener';
+    dl.style.cssText = 'font-size:13px;text-decoration:underline;color:#2563eb';
+    body.appendChild(intro); body.appendChild(img); body.appendChild(cap); body.appendChild(dl);
+  }
+
+  // Put the picture blocks after the Nth real chat message so they survive the app redrawing the chat
+  function placeGen(list, els, after) {
+    const real = stateChildren(list);
+    const ref = after > 0 ? real[Math.min(after, real.length) - 1] : null;
+    let next = ref ? ref.nextElementSibling : list.firstElementChild;
+    while (next && next.classList.contains('jv-gen')) next = next.nextElementSibling;
+    els.forEach(el => list.insertBefore(el, next));
+  }
+
+  function revealList() {
+    const list = document.getElementById('messages-list');
+    if (list) list.classList.remove('hidden');
+    const es = document.getElementById('empty-state');
+    if (es) es.classList.add('hidden');
+  }
+
+  function restoreGen() {
+    const list = document.getElementById('messages-list');
+    if (!list) return;
+    const chat = activeChatId();
+    const recs = readGen().filter(r => r.chat === chat);
+    if (!recs.length) return;
+    let added = false;
+    recs.slice().sort((a, b) => a.t - b.t).forEach(rec => {
+      if (list.querySelector('[data-gid="' + rec.id + '"]')) return;
+      const els = makeGenEls(rec.id, rec.ask, rec.t);
+      showImage(els.body, rec);
+      placeGen(list, [els.user, els.bot], rec.after);
+      added = true;
+    });
+    if (added) { revealList(); applyHelmet(); }
+  }
+
+  async function drawImage(ask, prompt) {
+    const list = document.getElementById('messages-list');
+    const id = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const t = Date.now();
+    const after = stateChildren(list).length;
+    const els = makeGenEls(id, ask, t);
+    placeGen(list, [els.user, els.bot], after);
+    revealList();
+    applyHelmet();
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+    const say = m => { els.body.textContent = m; };
+    say('🎨 Sending your request to AI Horde...');
+    const rec = { id, t, chat: activeChatId(), after, ask, prompt, src: '' };
+
+    try {
+      const headers = { 'Content-Type': 'application/json', 'apikey': hordeKey(), 'Client-Agent': 'Jarvis:1.0:github' };
+      const res = await fetch(HORDE + '/async', {
+        method: 'POST', headers,
+        body: JSON.stringify({
+          prompt,
+          params: { width: 512, height: 512, steps: 25, cfg_scale: 7, n: 1 },
+          nsfw: false, censor_nsfw: true, r2: true
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.id) throw new Error(data.message || ('HTTP ' + res.status));
+
+      const t0 = Date.now();
+      while (Date.now() - t0 < 6 * 60 * 1000) {
+        await sleep(2500);
+        const c = await (await fetch(HORDE + '/check/' + data.id)).json();
+        if (c.faulted) throw new Error('The horde could not make this picture. Please try again.');
+        if (c.done) break;
+        say('🎨 Drawing... ' + (c.processing ? 'being made now' : (c.queue_position != null ? 'queue position ' + c.queue_position : 'waiting')) +
+          (c.wait_time ? ' · about ' + c.wait_time + 's' : ''));
+      }
+      const st = await (await fetch(HORDE + '/status/' + data.id)).json();
+      const g = st.generations && st.generations[0];
+      if (!g || !g.img) throw new Error('Timed out waiting for the horde. Please try again later.');
+      if (g.censored) throw new Error('The safety filter blocked this prompt.');
+
+      let src = g.img;
+      if (!/^(data:|https?:)/.test(src)) src = 'data:image/webp;base64,' + src;
+      rec.src = src;
+      showImage(els.body, rec);
+
+      // Try to keep a permanent copy (the horde's links expire after a while)
+      try {
+        const blob = await (await fetch(src)).blob();
+        rec.src = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
+      } catch (e) {}
+      writeGen(readGen().concat([rec]));
+    } catch (err) {
+      const msg = (err && err.message) || 'Something went wrong.';
+      els.body.textContent = 'Sorry, sir. ' + msg;
+      els.body.style.color = '#dc2626';
+      toast('Picture failed');
+    }
+  }
+
+  function injectHordeSetting() {
+    const form = document.getElementById('settings-form');
+    if (!form || document.getElementById('jv-horde-key')) return;
+    const box = document.createElement('div');
+    box.innerHTML =
+      '<label for="jv-horde-key" class="block text-xs font-medium text-gray-600 dark:text-gray-300 mb-1.5">AI Horde API Key (picture generation)</label>' +
+      '<input id="jv-horde-key" type="text" autocomplete="off" placeholder="0000000000" ' +
+      'class="w-full px-3.5 py-2.5 rounded-xl bg-[#f0f4f9] dark:bg-[#131314] border border-gray-200 dark:border-gray-700 text-sm outline-none focus:border-blue-500" />' +
+      '<p class="text-[11px] text-gray-400 mt-1">Free key: 0000000000. In the chat, type e.g. "draw a red sports car".</p>';
+    const last = form.lastElementChild;
+    form.insertBefore(box, last);
+    const inp = box.querySelector('#jv-horde-key');
+    inp.value = store.get(LS_HORDE) || DEFAULT_HORDE_KEY;
+    inp.addEventListener('input', () => store.set(LS_HORDE, inp.value.trim()));
+  }
+
   // ---------- Wire everything up ----------
   function init() {
     const $ = id => document.getElementById(id);
@@ -446,8 +629,25 @@
 
     applyHelmet();
     new MutationObserver(applyHelmet).observe(document.body, { childList: true, subtree: true });
-    new MutationObserver(() => addActions(list)).observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    new MutationObserver(() => { restoreGen(); addActions(list); }).observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     addActions(list);
+    restoreGen();
+    injectHordeSetting();
+
+    // "draw ..." messages go to the picture maker instead of the chat model
+    const tryDraw = () => {
+      const txt = input.value.trim();
+      const m = DRAW_RE.exec(txt);
+      if (!m) return false;
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      drawImage(txt, m[1].trim());
+      return true;
+    };
+    form.addEventListener('submit', e => { if (tryDraw()) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && tryDraw()) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     let listening = false, fromMic = false, speakReply = ALWAYS_SPEAK, busy = false;
