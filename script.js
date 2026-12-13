@@ -1,8 +1,9 @@
-// Jarvis add-on: mic input, ElevenLabs voice (falls back to browser voice), helmet avatar that animates while speaking
+// Jarvis add-on: voice typing, voice chat, ElevenLabs voice (falls back to browser voice), pictures, web search, camera, helmet avatar
 (() => {
   const HELMET_IMG = 'helmet.jpg';   // your helmet picture, same folder as index.html
   const ALWAYS_SPEAK = true;         // true = speak every reply, false = only when you used the mic
-  const LANG_IN = 'en-IN';           // language you speak
+  const LANG_IN = 'en-IN';           // default language you speak (change it in the voice-chat settings)
+  const listenLang = () => store.get(LS_LANG) || LANG_IN;
 
   // ---------- ElevenLabs settings ----------
   // George (warm British). Other voices: open ElevenLabs > My Voices > ⋮ > "Copy voice ID"
@@ -11,7 +12,7 @@
   const MAX_CHARS = 1200;               // longer replies are cut to save your free credits
   const LS_KEY = 'jarvis_eleven_key';   // your API key is stored only in YOUR browser, never in this file
   const LS_VOICE = 'jarvis_eleven_voice';
-  const LS_ASKED = 'jarvis_eleven_asked';
+  const LS_LANG = 'jarvis_listen_lang';
 
   const store = {
     get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
@@ -52,9 +53,11 @@
   }
 
   // ---------- Animate while speaking ----------
-  let talkTimer = null, isTalking = false;
+  let talkTimer = null, isTalking = false, onTalkChange = null, voiceSend = false;
   function setTalking(on) {
+    const changed = isTalking !== on;
     isTalking = on;
+    if (changed && onTalkChange) { try { onTalkChange(on); } catch (e) {} }
     clearInterval(talkTimer);
     const mark = () => {
       document.querySelectorAll('.jv-live').forEach(e => e.classList.remove('jv-live'));
@@ -118,40 +121,6 @@
     });
   }
 
-  function askForKey(force) {
-    if (!force && store.get(LS_ASKED)) return;
-    store.set(LS_ASKED, '1');
-    openKeyDialog();
-  }
-
-  function openKeyDialog() {
-    if (document.getElementById('jv-key-dlg')) return;
-    const d = document.createElement('div');
-    d.id = 'jv-key-dlg';
-    d.style.cssText = 'position:fixed;inset:0;z-index:10001;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55)';
-    const inp = 'width:100%;box-sizing:border-box;padding:10px;margin:4px 0 12px;border:1px solid #ccc;border-radius:10px;font:14px system-ui,sans-serif;background:#fff;color:#1f1f1f';
-    const btn = 'padding:9px 14px;border:0;border-radius:10px;font:600 14px system-ui,sans-serif;cursor:pointer;';
-    d.innerHTML =
-      '<div style="width:100%;max-width:380px;background:#fff;color:#1f1f1f;border-radius:16px;padding:18px;font:14px system-ui,sans-serif">' +
-      '<div style="font-weight:600;font-size:16px;margin-bottom:12px">Jarvis voice (ElevenLabs)</div>' +
-      '<label>API key</label><input id="jv-k" type="password" autocomplete="off" placeholder="sk_..." style="' + inp + '">' +
-      '<label>Voice ID</label><input id="jv-v" type="text" autocomplete="off" style="' + inp + '">' +
-      '<div style="font-size:12px;color:#666;margin-bottom:12px">Saved only in this browser. Leave the key empty to use the basic voice.</div>' +
-      '<div style="display:flex;gap:8px;justify-content:flex-end">' +
-      '<button id="jv-cancel" type="button" style="' + btn + 'background:#eee;color:#222">Cancel</button>' +
-      '<button id="jv-save" type="button" style="' + btn + 'background:#2563eb;color:#fff">Save</button></div></div>';
-    document.body.appendChild(d);
-    d.querySelector('#jv-k').value = store.get(LS_KEY);
-    d.querySelector('#jv-v').value = store.get(LS_VOICE) || DEFAULT_VOICE;
-    const close = () => d.remove();
-    d.querySelector('#jv-cancel').onclick = close;
-    d.querySelector('#jv-save').onclick = () => {
-      store.set(LS_KEY, d.querySelector('#jv-k').value.trim());
-      store.set(LS_VOICE, d.querySelector('#jv-v').value.trim() || DEFAULT_VOICE);
-      close();
-    };
-  }
-
   async function elevenSpeak(text, key) {
     stopSpeaking();
     fetchCtl = new AbortController();
@@ -181,7 +150,6 @@
   async function speak(text) {
     text = trimText(text.replace(/\s+/g, ' ').trim());
     if (!text) return;
-    askForKey(false);
     const key = store.get(LS_KEY);
     if (!key) return browserSpeak(text);
     try {
@@ -253,7 +221,13 @@
     share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/>',
     more: '<circle cx="12" cy="5" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="19" r="1.6" fill="currentColor"/>',
     branch: '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
-    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>'
+    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/>',
+    micoff: '<line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/>',
+    wave: '<line x1="4" x2="4" y1="10" y2="14"/><line x1="8" x2="8" y1="6" y2="18"/><line x1="12" x2="12" y1="3" y2="21"/><line x1="16" x2="16" y1="7" y2="17"/><line x1="20" x2="20" y1="10" y2="14"/>',
+    close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    menu: '<line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="14" y1="15" y2="15"/>',
+    sliders: '<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>'
   };
   const svg = (name, size) => '<svg width="' + (size || 20) + '" height="' + (size || 20) +
     '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + ICONS[name] + '</svg>';
@@ -281,7 +255,7 @@
   document.head.appendChild(actionCss);
 
   let toastTimer = null;
-  function toast(msg) {
+  function toast(msg, ms) {
     const old = document.querySelector('.jv-toast');
     if (old) old.remove();
     const t = document.createElement('div');
@@ -289,8 +263,9 @@
     t.textContent = msg;
     document.body.appendChild(t);
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.remove(), 1800);
+    toastTimer = setTimeout(() => t.remove(), ms || 1800);
   }
+  function hideToast() { const old = document.querySelector('.jv-toast'); if (old) old.remove(); }
 
   async function copyText(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
@@ -604,20 +579,456 @@
     }
   }
 
-  function injectHordeSetting() {
+  // ---------- Web search (SearchApi.io, Google results) ----------
+  const LS_SKEY = 'jarvis_searchapi_key';
+  const SEARCH_RE = /^\s*(?:\/search|web search|search(?: the web| online)?(?: for)?|google|look up)\b\s*[:,\-]?\s*(\S[\s\S]*)$/i;
+  let pendingSearch = '';
+  let searching = false;
+
+  // To use a different search service later, only this function has to change.
+  async function searchWeb(q) {
+    const key = store.get(LS_SKEY).trim();
+    if (!key) throw new Error('Add your SearchApi.io key in Settings first.');
+    const url = 'https://www.searchapi.io/api/v1/search?engine=google&num=5&q=' + encodeURIComponent(q) +
+      '&api_key=' + encodeURIComponent(key);
+    let res;
+    try { res = await fetch(url); } catch (e) { throw new Error('Could not reach SearchApi (check your internet, or the browser blocked the request).'); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const m = data.error || data.message;
+      throw new Error((typeof m === 'string' ? m : m && m.message) || ('HTTP ' + res.status));
+    }
+    return (data.organic_results || []).slice(0, 5).map(i => ({ title: i.title, url: i.link, snippet: i.snippet }));
+  }
+
+  function formatResults(q, results) {
+    if (!results.length) return '[Web search for "' + q + '" returned no results. Say so, then answer from your own knowledge.]';
+    return '[Live web search results for "' + q + '". Use them to answer the question above and mention the source names or links briefly.]\n' +
+      results.map((r, i) => (i + 1) + '. ' + r.title + ' - ' + (r.snippet || '').replace(/\s+/g, ' ') + ' (' + r.url + ')').join('\n');
+  }
+
+  // Adds the search results to the message the chat model receives (the chat itself only shows what you typed)
+  const nativeFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+  if (nativeFetch) window.fetch = function (input, init) {
+    try {
+      const url = typeof input === 'string' ? input : (input && input.url) || '';
+      if (pendingSearch && /openrouter\.ai\/api\/v1\/chat\/completions/.test(url) && init && typeof init.body === 'string') {
+        const body = JSON.parse(init.body);
+        for (let i = body.messages.length - 1; i >= 0; i--) {
+          if (body.messages[i].role === 'user') { body.messages[i].content += '\n\n' + pendingSearch; break; }
+        }
+        pendingSearch = '';
+        init = Object.assign({}, init, { body: JSON.stringify(body) });
+      }
+    } catch (e) {}
+    return nativeFetch(input, init);
+  };
+
+  // ---------- Settings: every API key lives in the Settings window ----------
+  function injectApiSettings() {
     const form = document.getElementById('settings-form');
-    if (!form || document.getElementById('jv-horde-key')) return;
+    if (!form || document.getElementById('jv-api-box')) return;
+    const cls = 'w-full px-3.5 py-2.5 rounded-xl bg-[#f0f4f9] dark:bg-[#131314] border border-gray-200 dark:border-gray-700 text-sm outline-none focus:border-blue-500';
+    const lab = 'block text-xs font-medium text-gray-600 dark:text-gray-300 mb-1.5';
+    const hint = 'text-[11px] text-gray-400 mt-1';
     const box = document.createElement('div');
+    box.id = 'jv-api-box';
+    box.className = 'space-y-4';
     box.innerHTML =
-      '<label for="jv-horde-key" class="block text-xs font-medium text-gray-600 dark:text-gray-300 mb-1.5">AI Horde API Key (picture generation)</label>' +
-      '<input id="jv-horde-key" type="text" autocomplete="off" placeholder="0000000000" ' +
-      'class="w-full px-3.5 py-2.5 rounded-xl bg-[#f0f4f9] dark:bg-[#131314] border border-gray-200 dark:border-gray-700 text-sm outline-none focus:border-blue-500" />' +
-      '<p class="text-[11px] text-gray-400 mt-1">Free key: 0000000000. In the chat, type e.g. "draw a red sports car".</p>';
-    const last = form.lastElementChild;
-    form.insertBefore(box, last);
-    const inp = box.querySelector('#jv-horde-key');
-    inp.value = store.get(LS_HORDE) || DEFAULT_HORDE_KEY;
-    inp.addEventListener('input', () => store.set(LS_HORDE, inp.value.trim()));
+      '<div class="pt-1 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Voice, search and pictures</div>' +
+      '<div><label for="jv-el-key" class="' + lab + '">ElevenLabs API Key (Jarvis voice)</label>' +
+      '<input id="jv-el-key" type="password" autocomplete="off" placeholder="sk_..." class="' + cls + '" />' +
+      '<p class="' + hint + '">Leave empty to use the basic browser voice.</p></div>' +
+      '<div><label for="jv-el-voice" class="' + lab + '">ElevenLabs Voice ID</label>' +
+      '<input id="jv-el-voice" type="text" autocomplete="off" class="' + cls + '" />' +
+      '<p class="' + hint + '">Default is George. Copy another from ElevenLabs: My Voices, tap the three dots, Copy voice ID.</p></div>' +
+      '<div><label for="jv-search-key" class="' + lab + '">SearchApi.io API Key (web search)</label>' +
+      '<input id="jv-search-key" type="password" autocomplete="off" placeholder="Your SearchApi key" class="' + cls + '" />' +
+      '<p class="' + hint + '">In the chat, type e.g. "search latest cricket score".</p></div>' +
+      '<div><label for="jv-horde-key" class="' + lab + '">AI Horde API Key (picture generation)</label>' +
+      '<input id="jv-horde-key" type="text" autocomplete="off" placeholder="0000000000" class="' + cls + '" />' +
+      '<p class="' + hint + '">Free key: 0000000000. In the chat, type e.g. "draw a red sports car".</p></div>';
+    form.insertBefore(box, form.lastElementChild);
+    [['jv-el-key', LS_KEY, ''], ['jv-el-voice', LS_VOICE, DEFAULT_VOICE], ['jv-search-key', LS_SKEY, ''], ['jv-horde-key', LS_HORDE, DEFAULT_HORDE_KEY]].forEach(([id, k, def]) => {
+      const el = box.querySelector('#' + id);
+      el.value = store.get(k) || def;
+      el.addEventListener('input', () => store.set(k, el.value.trim()));
+    });
+  }
+
+  // ---------- Camera: recognise the owner (all on this device) ----------
+  const LS_FACE = 'jarvis_face_v1';
+  const FACE_CDN = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15';
+  const MATCH_DIST = 0.5;    // lower = stricter
+  const FACE_TICK = 700;     // ms between camera checks
+  const ENROLL_SAMPLES = 5;
+  let faceReady = null, camState = null;
+
+  const faceDist = (a, b) => { let t = 0; for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; t += d * d; } return Math.sqrt(t); };
+  const averageVec = list => list[0].map((_, i) => list.reduce((s, v) => s + v[i], 0) / list.length);
+  const savedFace = () => { try { const f = JSON.parse(store.get(LS_FACE) || 'null'); return f && f.d && f.d.length === 128 ? f : null; } catch (e) { return null; } };
+
+  function loadFaceApi() {
+    if (faceReady) return faceReady;
+    faceReady = (async () => {
+      if (!window.faceapi) {
+        await new Promise((ok, no) => {
+          const sc = document.createElement('script');
+          sc.src = FACE_CDN + '/dist/face-api.js';
+          sc.onload = ok;
+          sc.onerror = () => no(new Error('Could not load the face library.'));
+          document.head.appendChild(sc);
+        });
+      }
+      const url = FACE_CDN + '/model';
+      await Promise.all([
+        faceapi.nets.tinyFaceDetector.loadFromUri(url),
+        faceapi.nets.faceLandmark68TinyNet.loadFromUri(url),
+        faceapi.nets.faceRecognitionNet.loadFromUri(url)
+      ]);
+    })().catch(e => { faceReady = null; throw e; });
+    return faceReady;
+  }
+
+  function closeCamera() {
+    if (!camState) return;
+    clearInterval(camState.timer);
+    try { camState.stream && camState.stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+    camState.panel.remove();
+    camState = null;
+  }
+
+  async function openCamera() {
+    if (camState) { closeCamera(); return; }
+    const panel = document.createElement('div');
+    panel.id = 'jv-cam';
+    panel.style.cssText = 'position:fixed;right:12px;bottom:130px;width:170px;background:#111;color:#fff;border-radius:16px;' +
+      'padding:8px;z-index:9000;box-shadow:0 8px 30px rgba(0,0,0,.4);font:12px system-ui,sans-serif';
+    panel.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>Camera</b>' +
+      '<button type="button" data-a="close" style="background:none;border:0;color:#fff;font-size:16px;cursor:pointer">✕</button></div>' +
+      '<video playsinline muted autoplay style="width:100%;border-radius:12px;background:#000;transform:scaleX(-1)"></video>' +
+      '<div data-s style="margin:6px 0;min-height:30px"></div><div data-c></div>' +
+      '<div style="opacity:.55;font-size:10px;margin-top:6px">Video never leaves your phone. Only a numeric face fingerprint is saved in this browser.</div>';
+    document.body.appendChild(panel);
+    const video = panel.querySelector('video'), statusEl = panel.querySelector('[data-s]'), ctl = panel.querySelector('[data-c]');
+    const st = camState = { panel, stream: null, timer: null, owner: false, hits: 0, misses: 0, unknown: 0, noFace: 0, enroll: null, lastGreet: 0, busy: false };
+    const setStatus = m => { statusEl.textContent = m; };
+    const btn = 'width:100%;margin-top:4px;padding:7px;border:0;border-radius:10px;font:600 12px system-ui,sans-serif;cursor:pointer;';
+
+    function renderControls() {
+      const f = savedFace();
+      ctl.innerHTML = f
+        ? '<button type="button" data-a="forget" style="' + btn + 'background:#333;color:#fff">Forget my face</button>'
+        : '<input data-n placeholder="Your name" maxlength="30" style="width:100%;box-sizing:border-box;padding:7px;border-radius:10px;border:0;margin-bottom:4px">' +
+          '<button type="button" data-a="enroll" style="' + btn + 'background:#2563eb;color:#fff">Enroll my face</button>';
+    }
+    renderControls();
+    panel.addEventListener('click', e => {
+      const a = e.target.closest('[data-a]');
+      if (!a) return;
+      if (a.dataset.a === 'close') closeCamera();
+      if (a.dataset.a === 'forget') { try { localStorage.removeItem(LS_FACE); } catch (er) {} st.owner = false; renderControls(); setStatus('Face forgotten.'); }
+      if (a.dataset.a === 'enroll') {
+        const nm = (panel.querySelector('[data-n]').value || '').trim() || 'sir';
+        st.enroll = { name: nm, samples: [] };
+        setStatus('Look at the camera and hold still... 0/' + ENROLL_SAMPLES);
+      }
+    });
+
+    try {
+      setStatus('Starting camera...');
+      st.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 480 } }, audio: false });
+      if (camState !== st) { st.stream.getTracks().forEach(t => t.stop()); return; }
+      video.srcObject = st.stream;
+      await video.play();
+      setStatus('Loading face models (about 7 MB the first time)...');
+      await loadFaceApi();
+    } catch (err) {
+      if (camState === st) setStatus((err && err.name === 'NotAllowedError') ? 'Camera blocked. Allow camera for this site.' : ('Camera problem: ' + ((err && err.message) || err)));
+      return;
+    }
+    if (camState !== st) return;
+    setStatus(savedFace() ? 'Looking for you...' : 'Type your name and tap Enroll.');
+
+    const welcome = f => {
+      const now = Date.now();
+      if (now - st.lastGreet < 60000) return;
+      st.lastGreet = now;
+      toast('Welcome back, ' + f.name + '.', 3000);
+      speak('Welcome back, ' + f.name + '.');
+    };
+
+    async function tick() {
+      if (st.busy || camState !== st || video.readyState < 2) return;
+      st.busy = true;
+      try {
+        const r = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 }))
+          .withFaceLandmarks(true).withFaceDescriptor();
+        if (camState !== st) return;
+        if (!r) {
+          if (++st.noFace > 3) { st.owner = false; st.hits = 0; st.unknown = 0; if (!st.enroll) setStatus(savedFace() ? 'Looking for you...' : 'No face found.'); }
+          return;
+        }
+        st.noFace = 0;
+        const d = Array.from(r.descriptor);
+        if (st.enroll) {
+          st.enroll.samples.push(d);
+          setStatus('Hold still... ' + st.enroll.samples.length + '/' + ENROLL_SAMPLES);
+          if (st.enroll.samples.length >= ENROLL_SAMPLES) {
+            const rec = { name: st.enroll.name, d: averageVec(st.enroll.samples) };
+            store.set(LS_FACE, JSON.stringify(rec));
+            st.enroll = null; st.owner = true; st.hits = 2;
+            renderControls();
+            setStatus('✅ Saved. Hello, ' + rec.name + '.');
+            toast('Face saved for ' + rec.name, 2500);
+            st.lastGreet = Date.now();
+          }
+          return;
+        }
+        const f = savedFace();
+        if (!f) { setStatus('Face seen. Type your name and tap Enroll.'); return; }
+        if (faceDist(d, f.d) < MATCH_DIST) {
+          st.unknown = 0;
+          if (++st.hits >= 2) { if (!st.owner) { st.owner = true; welcome(f); } setStatus('✅ ' + f.name + ' recognised'); }
+        } else {
+          st.hits = 0;
+          if (++st.unknown >= 3) {
+            if (st.owner || st.unknown === 3) toast("I don't recognise you.", 2500);
+            st.owner = false;
+            setStatus("❓ I don't recognise you");
+          }
+        }
+      } catch (e) { /* ignore a bad frame */ } finally { st.busy = false; }
+    }
+    st.timer = setInterval(tick, FACE_TICK);
+  }
+
+  // ---------- Voice chat ("Chat with Jarvis" full screen) ----------
+  const callCss = document.createElement('style');
+  callCss.textContent = `
+    .jv-iconbtn { background:none; border:0; padding:6px; border-radius:999px; color:#1f1f1f; display:inline-flex; cursor:pointer; flex-shrink:0; }
+    .dark .jv-iconbtn { color:#e3e3e3; }
+    .jv-iconbtn.jv-rec { color:#dc2626; animation:jv-recpulse 1s ease-in-out infinite; }
+    @keyframes jv-recpulse { 50% { opacity:.45; } }
+    .jv-callbtn { width:36px; height:36px; border-radius:999px; background:#2563eb; color:#fff; border:0; display:inline-flex;
+      align-items:center; justify-content:center; flex-shrink:0; cursor:pointer; }
+    .jv-callbtn:hover { background:#1d4ed8; }
+    #jv-call { position:fixed; inset:0; z-index:9600; display:flex; flex-direction:column; align-items:center;
+      background:linear-gradient(#fcfcfc,#f0f0f0); color:#111; font:15px system-ui,-apple-system,sans-serif;
+      padding-top:env(safe-area-inset-top); }
+    .dark #jv-call { background:linear-gradient(#0f0f10,#18191b); color:#eee; }
+    #jv-call .jv-cbtn { width:54px; height:54px; border-radius:50%; border:0; background:#fff; color:#111; cursor:pointer;
+      box-shadow:0 1px 8px rgba(0,0,0,.14); display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
+    .dark #jv-call .jv-cbtn { background:#2a2b2d; color:#eee; }
+    #jv-call .jv-end { background:#111; color:#fff; }
+    .dark #jv-call .jv-end { background:#fff; color:#111; }
+    #jv-call .jv-c-menu { position:absolute; top:calc(16px + env(safe-area-inset-top)); left:16px; }
+    #jv-call .jv-c-set { position:absolute; top:calc(16px + env(safe-area-inset-top)); right:16px; }
+    #jv-call .jv-orbwrap { flex:1; width:100%; display:flex; align-items:center; justify-content:center; }
+    #jv-call .jv-orb { width:min(62vw,290px); aspect-ratio:1; border-radius:50%; position:relative; overflow:hidden; cursor:pointer;
+      background:linear-gradient(180deg,#3d6be6 0%,#5b84ee 36%,#9db9f7 68%,#bdd0fb 100%);
+      box-shadow:0 24px 70px rgba(61,107,230,.28); animation:jv-breathe 4.5s ease-in-out infinite; transition:filter .4s; }
+    #jv-call .jv-orb i { position:absolute; left:-25%; width:150%; height:55%; border-radius:50%; filter:blur(14px);
+      background:radial-gradient(ellipse at center,rgba(255,255,255,.95) 0%,rgba(255,255,255,.6) 42%,rgba(255,255,255,0) 72%); }
+    #jv-call .jv-orb i:nth-child(1) { bottom:-10%; animation:jv-cloud1 7s ease-in-out infinite alternate; }
+    #jv-call .jv-orb i:nth-child(2) { bottom:14%; height:34%; opacity:.7; animation:jv-cloud2 9s ease-in-out infinite alternate; }
+    #jv-call .jv-orb.think { animation:jv-breathe 1.4s ease-in-out infinite; }
+    #jv-call .jv-orb.think i:nth-child(1) { animation-duration:2.2s; }
+    #jv-call .jv-orb.think i:nth-child(2) { animation-duration:3s; }
+    #jv-call .jv-orb.speak { animation:jv-speak .42s ease-in-out infinite alternate; }
+    #jv-call .jv-orb.mute { filter:grayscale(.85) opacity(.7); }
+    @keyframes jv-breathe { 0%,100% { transform:scale(1); } 50% { transform:scale(1.035); } }
+    @keyframes jv-speak { from { transform:scale(1); } to { transform:scale(1.09); } }
+    @keyframes jv-cloud1 { from { transform:translate(-8%,4%) rotate(-8deg); } to { transform:translate(8%,-6%) rotate(6deg); } }
+    @keyframes jv-cloud2 { from { transform:translate(10%,3%) rotate(8deg); } to { transform:translate(-10%,-4%) rotate(-5deg); } }
+    #jv-call .jv-cap { min-height:56px; max-width:92%; padding:0 14px 10px; text-align:center; color:#6b7280; font-size:15px; line-height:1.4; }
+    .dark #jv-call .jv-cap { color:#9ca3af; }
+    #jv-call .jv-cbar { display:flex; align-items:center; gap:10px; width:100%; box-sizing:border-box;
+      padding:10px 16px calc(16px + env(safe-area-inset-bottom)); }
+    #jv-call .jv-cbar input { flex:1; min-width:0; height:54px; border:0; border-radius:27px; padding:0 22px; font:17px system-ui,sans-serif;
+      background:#fff; color:#111; box-shadow:0 1px 8px rgba(0,0,0,.14); outline:none; }
+    .dark #jv-call .jv-cbar input { background:#2a2b2d; color:#eee; }
+    #jv-call .jv-log, #jv-call .jv-pop { position:absolute; left:16px; right:16px; background:#fff; color:#111; border-radius:18px;
+      box-shadow:0 8px 30px rgba(0,0,0,.2); padding:14px; box-sizing:border-box; }
+    .dark #jv-call .jv-log, .dark #jv-call .jv-pop { background:#232426; color:#eee; }
+    #jv-call .jv-log { top:calc(84px + env(safe-area-inset-top)); bottom:150px; overflow:auto; }
+    #jv-call .jv-log p { margin:0 0 10px; line-height:1.45; }
+    #jv-call .jv-pop { top:calc(84px + env(safe-area-inset-top)); left:auto; width:240px; }
+    #jv-call .jv-pop select { width:100%; padding:9px; border-radius:10px; border:1px solid #ccc; font:15px system-ui,sans-serif; margin-top:6px; background:#fff; color:#111; }
+    @media (prefers-reduced-motion: reduce) { #jv-call .jv-orb, #jv-call .jv-orb i { animation:none !important; } }`;
+  document.head.appendChild(callCss);
+
+  let call = null;
+
+  function endCall() {
+    if (!call) return;
+    const st = call; call = null;
+    st.ended = true;
+    clearInterval(st.watch);
+    try { st.rec && st.rec.abort(); } catch (e) {}
+    onTalkChange = null;
+    stopSpeaking();
+    st.el.remove();
+  }
+
+  function startCall(ctx) {
+    if (call) return;
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { toast('Voice chat needs Chrome or Edge.', 4000); return; }
+    unlockAudio();
+    stopSpeaking();
+
+    const el = document.createElement('div');
+    el.id = 'jv-call';
+    el.innerHTML =
+      '<button type="button" class="jv-cbtn jv-c-menu" data-a="log" aria-label="Show conversation">' + svg('menu', 24) + '</button>' +
+      '<button type="button" class="jv-cbtn jv-c-set" data-a="pop" aria-label="Voice settings">' + svg('sliders', 24) + '</button>' +
+      '<div class="jv-orbwrap"><div class="jv-orb" data-orb aria-label="Jarvis"><i></i><i></i></div></div>' +
+      '<div class="jv-cap" data-cap></div>' +
+      '<div class="jv-log" data-log hidden></div>' +
+      '<div class="jv-pop" data-pop hidden><label style="font-size:13px;font-weight:600">Listening language</label>' +
+      '<select data-lang><option value="en-IN">English (India)</option><option value="en-US">English (US)</option>' +
+      '<option value="en-GB">English (UK)</option><option value="hi-IN">Hindi</option></select></div>' +
+      '<div class="jv-cbar"><input data-text placeholder="Ask Jarvis" autocomplete="off" aria-label="Type to Jarvis" />' +
+      '<button type="button" class="jv-cbtn" data-a="mute" aria-label="Mute microphone">' + svg('mic', 24) + '</button>' +
+      '<button type="button" class="jv-cbtn jv-end" data-a="end" aria-label="End voice chat">' + svg('close', 26) + '</button></div>';
+    document.body.appendChild(el);
+
+    const q = s => el.querySelector(s);
+    const orb = q('[data-orb]'), cap = q('[data-cap]'), logEl = q('[data-log]'), pop = q('[data-pop]'),
+      textIn = q('[data-text]'), muteBtn = q('[data-a=mute]'), langSel = q('[data-lang]');
+    langSel.value = listenLang();
+    const st = call = { el, ctx, state: 'idle', muted: false, rec: null, heard: '', interim: '', log: [], ended: false,
+      sawGen: false, genEnd: 0, sentAt: 0, logged: true, watch: null };
+
+    const CAPS = { listen: 'Listening...', think: 'Thinking...', speak: '', mute: 'Muted. Tap the mic to talk.', idle: '' };
+    function setState(s) {
+      st.state = s;
+      orb.className = 'jv-orb ' + s;
+      cap.textContent = CAPS[s] || '';
+    }
+    function renderLog() {
+      logEl.innerHTML = st.log.length
+        ? st.log.map(m => '<p><b>' + (m.who === 'You' ? 'You' : 'Jarvis') + ':</b> ' + m.text.replace(/[<>&]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) + '</p>').join('')
+        : '<p style="opacity:.6">Your conversation will show up here.</p>';
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+    renderLog();
+
+    function stopRec() { const r = st.rec; st.rec = null; if (r) { try { r.onend = null; r.abort(); } catch (e) {} } }
+
+    function startRec() {
+      if (st.ended || st.muted || st.rec || isTalking || st.state === 'think') return;
+      const rec = new SR();
+      rec.lang = listenLang();
+      rec.interimResults = true;
+      rec.continuous = false;
+      st.heard = ''; st.interim = '';
+      rec.onstart = () => setState('listen');
+      rec.onresult = e => {
+        let fin = '', inter = '';
+        for (let i = 0; i < e.results.length; i++) {
+          const r = e.results[i];
+          if (r.isFinal) fin += r[0].transcript; else inter += r[0].transcript;
+        }
+        st.heard = fin; st.interim = inter;
+        cap.textContent = (fin || inter) || 'Listening...';
+      };
+      rec.onerror = e => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          toast('Microphone blocked. Allow it for this site.', 5000);
+          endCall();
+        }
+      };
+      rec.onend = () => {
+        if (st.rec !== rec) return;
+        st.rec = null;
+        if (st.ended) return;
+        const text = (st.heard || st.interim || '').trim();
+        if (text && st.state === 'listen') { sendText(text); return; }
+        if (st.state === 'listen' && !st.muted) setTimeout(startRec, 350);
+      };
+      st.rec = rec;
+      try { rec.start(); } catch (e) { st.rec = null; }
+    }
+
+    function sendText(text) {
+      stopRec();
+      setState('think');
+      st.log.push({ who: 'You', text }); renderLog();
+      st.sawGen = false; st.genEnd = 0; st.sentAt = Date.now(); st.logged = false;
+      ctx.input.value = text;
+      ctx.input.dispatchEvent(new Event('input', { bubbles: true }));
+      voiceSend = true;
+      try { ctx.form.requestSubmit(); } finally { voiceSend = false; }
+    }
+
+    function resume() {
+      if (st.ended) return;
+      if (st.muted) { setState('mute'); return; }
+      setState('listen');
+      setTimeout(startRec, 450);
+    }
+
+    // Jarvis started / stopped talking
+    onTalkChange = on => {
+      if (call !== st) return;
+      if (on) { stopRec(); setState('speak'); }
+      else if (st.state === 'speak') resume();
+    };
+
+    // Keep track of the reply, and never get stuck if nothing gets spoken
+    st.watch = setInterval(() => {
+      if (call !== st) return;
+      const gen = ctx.generating();
+      if (gen) { st.sawGen = true; st.genEnd = 0; }
+      if (st.state !== 'think') return;
+      if (st.sawGen && !gen) {
+        if (!st.genEnd) st.genEnd = Date.now();
+        if (!st.logged) {
+          const bodies = document.querySelectorAll('#messages-list .markdown-body');
+          if (bodies.length) { st.log.push({ who: 'Jarvis', text: spokenText(bodies[bodies.length - 1]) || '...' }); renderLog(); }
+          st.logged = true;
+        }
+        if (!isTalking && Date.now() - st.genEnd > 15000) resume();
+      } else if (!st.sawGen && !gen && !searching && Date.now() - st.sentAt > 2500) {
+        resume();   // nothing went to the chat model (picture request, error, ...)
+      }
+    }, 400);
+
+    el.addEventListener('click', e => {
+      if (e.target.closest('[data-pop], [data-log]')) return;
+      const a = e.target.closest('[data-a]');
+      const orbHit = e.target.closest('[data-orb]');
+      if (orbHit) {
+        if (st.state === 'speak') stopSpeaking();
+        else if (st.muted) toast('Tap the mic button to unmute.', 1800);
+        return;
+      }
+      if (!a) { pop.hidden = true; return; }
+      const act = a.dataset.a;
+      if (act === 'end') endCall();
+      else if (act === 'log') { logEl.hidden = !logEl.hidden; pop.hidden = true; }
+      else if (act === 'pop') { pop.hidden = !pop.hidden; logEl.hidden = true; }
+      else if (act === 'mute') {
+        st.muted = !st.muted;
+        muteBtn.innerHTML = svg(st.muted ? 'micoff' : 'mic', 24);
+        if (st.muted) { stopRec(); if (st.state === 'listen') setState('mute'); }
+        else if (st.state === 'mute' || st.state === 'idle') resume();
+      }
+    });
+    langSel.addEventListener('change', () => { store.set(LS_LANG, langSel.value); stopRec(); if (st.state === 'listen') setTimeout(startRec, 200); });
+    textIn.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      const t = textIn.value.trim();
+      if (!t) return;
+      textIn.value = '';
+      stopSpeaking();
+      sendText(t);
+    });
+
+    resume();
   }
 
   // ---------- Wire everything up ----------
@@ -632,7 +1043,7 @@
     new MutationObserver(() => { restoreGen(); addActions(list); }).observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     addActions(list);
     restoreGen();
-    injectHordeSetting();
+    injectApiSettings();
 
     // "draw ..." messages go to the picture maker instead of the chat model
     const tryDraw = () => {
@@ -644,58 +1055,107 @@
       drawImage(txt, m[1].trim());
       return true;
     };
-    form.addEventListener('submit', e => { if (tryDraw()) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+    // "search ..." looks things up on the web first, then sends your question with the results attached
+    let bypass = false;
+    const trySearch = () => {
+      if (bypass) return false;
+      const txt = input.value.trim();
+      const m = SEARCH_RE.exec(txt);
+      if (!m) return false;
+      if (searching) return true;   // already searching: swallow repeated taps
+      searching = true;
+      (async () => {
+        toast('🔎 Searching the web...', 20000);
+        try {
+          pendingSearch = formatResults(m[1].trim(), await searchWeb(m[1].trim()));
+          hideToast();
+        } catch (err) {
+          searching = false;
+          toast('Search failed: ' + ((err && err.message) || err), 6000);
+          return;
+        }
+        searching = false;
+        bypass = true;
+        try { form.requestSubmit(); } finally { bypass = false; }
+      })();
+      return true;
+    };
+    form.addEventListener('submit', e => { if (tryDraw() || trySearch()) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
     input.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && tryDraw()) { e.preventDefault(); e.stopImmediatePropagation(); }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && (tryDraw() || trySearch())) { e.preventDefault(); e.stopImmediatePropagation(); }
     }, true);
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let listening = false, fromMic = false, speakReply = ALWAYS_SPEAK, busy = false;
+    let speakReply = ALWAYS_SPEAK, busy = false;
     const generating = () => !stopIcon.classList.contains('hidden');
 
-    const keyBtn = document.createElement('button');
-    keyBtn.type = 'button';
-    keyBtn.textContent = '🔑';
-    keyBtn.title = 'ElevenLabs voice key';
-    keyBtn.setAttribute('aria-label', 'ElevenLabs voice key');
-    keyBtn.style.cssText = 'padding:6px;font-size:18px;flex-shrink:0;cursor:pointer';
-    keyBtn.onclick = openKeyDialog;
-    form.insertBefore(keyBtn, send);
+    // Camera button (recognise me)
+    const camBtn = document.createElement('button');
+    camBtn.type = 'button';
+    camBtn.textContent = '📷';
+    camBtn.title = 'Camera: recognise me';
+    camBtn.setAttribute('aria-label', 'Camera: recognise me');
+    camBtn.style.cssText = 'padding:6px;font-size:18px;flex-shrink:0;cursor:pointer';
+    camBtn.onclick = () => { unlockAudio(); openCamera(); };
+    form.insertBefore(camBtn, send);
 
-    if (SR) {
-      const mic = document.createElement('button');
-      mic.type = 'button';
-      mic.textContent = '🎤';
-      mic.title = 'Voice input (hold to change ElevenLabs key/voice)';
-      mic.setAttribute('aria-label', 'Voice input');
-      mic.style.cssText = 'padding:6px;font-size:18px;flex-shrink:0;cursor:pointer';
-      form.insertBefore(mic, send);
+    // Button 1: voice typing (speech to text into the message box)
+    const micBtn = document.createElement('button');
+    micBtn.type = 'button';
+    micBtn.className = 'jv-iconbtn';
+    micBtn.title = 'Voice typing';
+    micBtn.setAttribute('aria-label', 'Voice typing');
+    micBtn.innerHTML = svg('mic', 22);
+    form.insertBefore(micBtn, send);
 
+    let dict = null;
+    micBtn.onclick = () => {
+      unlockAudio();
+      stopSpeaking();
+      if (!SR) { toast('Voice typing needs Chrome or Edge.', 3500); return; }
+      if (dict) { try { dict.stop(); } catch (e) {} return; }
+      if (call) return;
       const rec = new SR();
-      rec.lang = LANG_IN;
-      mic.onclick = () => {
-        unlockAudio();
-        stopSpeaking();
-        if (listening) return rec.stop();
-        if (generating()) return;
-        rec.start();
-      };
-      mic.addEventListener('contextmenu', e => { e.preventDefault(); askForKey(true); }); // long-press
-      rec.onstart = () => { listening = true; mic.textContent = '🔴'; };
-      rec.onend = () => { listening = false; mic.textContent = '🎤'; };
+      rec.lang = listenLang();
+      rec.interimResults = true;
+      rec.continuous = false;
+      const base = input.value ? input.value.replace(/\s+$/, '') + ' ' : '';
+      rec.onstart = () => micBtn.classList.add('jv-rec');
       rec.onresult = e => {
-        input.value = e.results[0][0].transcript;
+        let t = '';
+        for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+        input.value = base + t;
         input.dispatchEvent(new Event('input', { bubbles: true }));
-        fromMic = true;
-        form.requestSubmit();
-        fromMic = false;
       };
-    }
+      rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Microphone blocked. Allow it for this site.', 4000); };
+      rec.onend = () => { dict = null; micBtn.classList.remove('jv-rec'); };
+      dict = rec;
+      try { rec.start(); } catch (e) { dict = null; }
+    };
+
+    // Button 2: "Chat with Jarvis" (blue wave button, takes the place of Send while the box is empty)
+    const callBtn = document.createElement('button');
+    callBtn.type = 'button';
+    callBtn.className = 'jv-callbtn';
+    callBtn.title = 'Chat with Jarvis';
+    callBtn.setAttribute('aria-label', 'Chat with Jarvis');
+    callBtn.innerHTML = svg('wave', 18);
+    form.insertBefore(callBtn, send);
+    callBtn.onclick = () => { if (dict) { try { dict.stop(); } catch (e) {} } startCall({ form, input, generating }); };
+
+    const refreshSwap = () => {
+      const showSend = generating() || input.value.trim() !== '';
+      send.style.display = showSend ? '' : 'none';
+      callBtn.style.display = showSend ? 'none' : '';
+    };
+    input.addEventListener('input', refreshSwap);
+    setInterval(refreshSwap, 200);
+    refreshSwap();
 
     form.addEventListener('submit', () => {
       unlockAudio();
       stopSpeaking();
-      speakReply = ALWAYS_SPEAK || fromMic;
+      speakReply = ALWAYS_SPEAK || voiceSend;
     }, true);
 
     // When the reply finishes streaming, speak it (the text stays on screen)
