@@ -437,10 +437,10 @@
   }
 
   // ---------- Picture generation (AI Horde) ----------
-  const LS_stability = 'jarvis_stability_key';
+  const LS_HORDE = 'jarvis_horde_key';
   const LS_GEN = 'jarvis_gen_v1';
-  const stability = 'https://api.stability.ai/v2beta/stable-image/generate/core';
-  const DEFAULT_stability_KEY = 'sk-VLJyOimyejP9B1HvZWEabVYAlKh9LcgEzkkxE5N7ScAHroMq';
+  const HORDE = 'https://aihorde.net/api/v2/generate';
+  const DEFAULT_HORDE_KEY = '0000000000';
   // Triggers: "draw a cat", "imagine a castle", "/image a dragon", "generate an image of a robot" ...
   const DRAW_RE = /^\s*(?:\/(?:image|draw|imagine)|draw(?: me)?|imagine|paint|(?:generate|create|make)(?: me)?(?: an?)? (?:image|picture|photo)(?: of)?)\b\s*[:,\-]?\s*(\S[\s\S]*)$/i;
 
@@ -1067,6 +1067,157 @@
     if (ctx.waitForTap) { setState('idle'); cap.textContent = 'Tap the orb to start'; } else resume();
   }
 
+  // ---------- Contacts: "call mom", "call friend" ----------
+  const LS_CONTACTS = 'jarvis_contacts_v1';
+  const CALL_RE = /^\s*(?:please\s+)?(?:call|phone|dial|ring)(?:\s+up)?\s+(.+?)[\s.!?]*$/i;
+  const NOT_A_NAME = /^(me|us|you|him|her|them|it|that|this|a|an|for|about|back|in|on|at|off|out|over)\b/i;
+
+  const readContacts = () => { try { const a = JSON.parse(store.get(LS_CONTACTS) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+  const saveContacts = a => store.set(LS_CONTACTS, JSON.stringify(a));
+  const normName = t => String(t).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\b(my|the|to|up|please)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const cleanNumber = n => { const t = String(n).trim(); return (t.startsWith('+') ? '+' : '') + t.replace(/\D/g, ''); };
+  const looksLikeNumber = t => /^[+\d][\d\s\-().]{4,}$/.test(t.trim()) && t.replace(/\D/g, '').length >= 5;
+  const titleCase = t => t.charAt(0).toUpperCase() + t.slice(1);
+
+  function findContact(target) {
+    const t = normName(target);
+    if (!t) return null;
+    let best = null, bestScore = 0;
+    readContacts().forEach(c => {
+      String(c.names).split(',').forEach(raw => {
+        const n = normName(raw);
+        if (!n) return;
+        let score = 0;
+        if (n === t) score = 100;
+        else if (t.length >= 3 && (n.includes(t) || t.includes(n))) score = Math.max(1, 50 - Math.abs(n.length - t.length));
+        if (score > bestScore) { bestScore = score; best = { name: titleCase(raw.trim()), number: c.number }; }
+      });
+    });
+    return best;
+  }
+
+  function dialNumber(num) {
+    const a = document.createElement('a');
+    a.href = 'tel:' + num;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function showCallPrompt(name, number) {
+    const old = document.getElementById('jv-callprompt');
+    if (old) old.remove();
+    const box = document.createElement('div');
+    box.id = 'jv-callprompt';
+    box.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(120px + env(safe-area-inset-bottom));z-index:9700;' +
+      'display:flex;gap:8px;align-items:center;background:#16a34a;color:#fff;border-radius:999px;padding:6px 8px 6px 20px;' +
+      'box-shadow:0 8px 30px rgba(0,0,0,.35);font:600 17px system-ui,sans-serif';
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.textContent = '📞 Call ' + name;
+    go.style.cssText = 'background:none;border:0;color:#fff;font:inherit;padding:10px 4px;cursor:pointer';
+    go.onclick = () => { box.remove(); dialNumber(number); };
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.textContent = '✕';
+    x.setAttribute('aria-label', 'Dismiss');
+    x.style.cssText = 'background:rgba(0,0,0,.2);border:0;color:#fff;border-radius:50%;width:34px;height:34px;cursor:pointer;font-size:15px';
+    x.onclick = () => box.remove();
+    box.appendChild(go); box.appendChild(x);
+    document.body.appendChild(box);
+    setTimeout(() => box.remove(), 25000);
+  }
+
+  function handleCall(ask, hit) {
+    const list = document.getElementById('messages-list');
+    const els = makeGenEls('c' + Date.now().toString(36), ask, Date.now());
+    placeGen(list, [els.user, els.bot], stateChildren(list).length);
+    revealList();
+    applyHelmet();
+    let msg;
+    if (!hit) {
+      msg = 'I could not find that name in your contacts, sir. Add it in Settings, under Contacts for calling.';
+      els.body.textContent = msg;
+    } else {
+      const active = !!(navigator.userActivation && navigator.userActivation.isActive);
+      msg = active ? 'Calling ' + hit.name + ', sir.' : 'Calling ' + hit.name + ', sir. Tap the green button to dial.';
+      els.body.textContent = msg;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '📞 Call ' + hit.name;
+      btn.style.cssText = 'display:block;margin-top:8px;padding:10px 18px;border:0;border-radius:999px;background:#16a34a;color:#fff;font:600 15px system-ui,sans-serif;cursor:pointer';
+      btn.onclick = () => dialNumber(hit.number);
+      els.body.appendChild(btn);
+      if (active) dialNumber(hit.number); else showCallPrompt(hit.name, hit.number);
+    }
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+    if (ALWAYS_SPEAK || voiceSend) speak(msg);
+  }
+
+  function injectContactsSettings() {
+    const form = document.getElementById('settings-form');
+    if (!form || document.getElementById('jv-contacts')) return;
+    const cls = 'w-full px-3.5 py-2.5 rounded-xl bg-[#f0f4f9] dark:bg-[#131314] border border-gray-200 dark:border-gray-700 text-sm outline-none focus:border-blue-500';
+    const btn = 'px-4 py-2 rounded-xl text-sm font-medium cursor-pointer ';
+    const box = document.createElement('div');
+    box.id = 'jv-contacts';
+    box.className = 'space-y-2';
+    box.innerHTML =
+      '<div class="pt-1 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Contacts for calling</div>' +
+      '<div data-list class="space-y-1"></div>' +
+      '<input data-name type="text" autocomplete="off" placeholder="Name(s), e.g. mom, mother, amma" class="' + cls + '" />' +
+      '<input data-num type="tel" autocomplete="off" placeholder="Number, e.g. +91 98765 43210" class="' + cls + '" />' +
+      '<div class="flex gap-2"><button type="button" data-add class="' + btn + 'bg-blue-600 hover:bg-blue-700 text-white">Add contact</button>' +
+      '<button type="button" data-pick style="display:none" class="' + btn + 'bg-gray-100 hover:bg-gray-200 dark:bg-[#282a2c] dark:hover:bg-[#333537]">Pick from phone</button></div>' +
+      '<p class="text-[11px] text-gray-400">Then say or type "call mom". Jarvis opens your phone dialer with the number. Numbers stay in this browser only.</p>';
+    form.insertBefore(box, form.lastElementChild);
+    const list = box.querySelector('[data-list]'), nameIn = box.querySelector('[data-name]'), numIn = box.querySelector('[data-num]');
+
+    const render = () => {
+      const items = readContacts();
+      list.innerHTML = '';
+      if (!items.length) { const p = document.createElement('p'); p.className = 'text-[11px] text-gray-400'; p.textContent = 'No contacts yet.'; list.appendChild(p); return; }
+      items.forEach((c, i) => {
+        const row = document.createElement('div');
+        row.className = 'flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#f0f4f9] dark:bg-[#131314] text-sm';
+        const t = document.createElement('span');
+        t.className = 'truncate';
+        t.textContent = c.names + ' - ' + c.number;
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.textContent = '✕';
+        del.setAttribute('aria-label', 'Delete contact');
+        del.className = 'px-2 cursor-pointer text-gray-500';
+        del.onclick = () => { const a = readContacts(); a.splice(i, 1); saveContacts(a); render(); };
+        row.appendChild(t); row.appendChild(del);
+        list.appendChild(row);
+      });
+    };
+    const add = () => {
+      const names = nameIn.value.trim(), num = cleanNumber(numIn.value);
+      if (!names || num.replace(/\D/g, '').length < 5) { toast('Enter a name and a valid number', 2500); return; }
+      const items = readContacts();
+      items.push({ names, number: num });
+      saveContacts(items);
+      nameIn.value = ''; numIn.value = '';
+      render();
+      toast('Contact saved', 1500);
+    };
+    box.querySelector('[data-add]').onclick = add;
+    [nameIn, numIn].forEach(el => el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } }));
+    if (navigator.contacts && navigator.contacts.select && 'ContactsManager' in window) {
+      const pick = box.querySelector('[data-pick]');
+      pick.style.display = '';
+      pick.onclick = async () => {
+        try {
+          const r = await navigator.contacts.select(['name', 'tel'], { multiple: false });
+          if (r && r[0]) { nameIn.value = ((r[0].name && r[0].name[0]) || '').toLowerCase(); numIn.value = (r[0].tel && r[0].tel[0]) || ''; }
+        } catch (e) {}
+      };
+    }
+    render();
+  }
+
   // ---------- Install Jarvis as an app + launch shortcuts ----------
   let installEvt = null;
   function refreshInstall() {
@@ -1100,6 +1251,7 @@
     setupApp();
     restoreGen();
     injectApiSettings();
+    injectContactsSettings();
 
     // "draw ..." messages go to the picture maker instead of the chat model
     const tryDraw = () => {
@@ -1111,6 +1263,23 @@
       drawImage(txt, m[1].trim());
       return true;
     };
+    // "call mom" opens the phone dialer with the number you saved in Settings
+    const tryCall = () => {
+      const txt = input.value.trim();
+      const m = CALL_RE.exec(txt);
+      if (!m) return false;
+      const target = m[1].trim();
+      let hit = null;
+      if (looksLikeNumber(target)) { const n = cleanNumber(target); hit = { name: n, number: n }; }
+      else hit = findContact(target);
+      const words = normName(target).split(' ').filter(Boolean);
+      if (!hit && (!words.length || words.length > 2 || NOT_A_NAME.test(target))) return false;   // a normal sentence, e.g. "call me a taxi"
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      handleCall(txt, hit);
+      return true;
+    };
+
     // "search ..." looks things up on the web first, then sends your question with the results attached
     let bypass = false;
     const trySearch = () => {
@@ -1136,9 +1305,9 @@
       })();
       return true;
     };
-    form.addEventListener('submit', e => { if (tryDraw() || trySearch()) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+    form.addEventListener('submit', e => { if (tryDraw() || tryCall() || trySearch()) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
     input.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && (tryDraw() || trySearch())) { e.preventDefault(); e.stopImmediatePropagation(); }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && (tryDraw() || tryCall() || trySearch())) { e.preventDefault(); e.stopImmediatePropagation(); }
     }, true);
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
