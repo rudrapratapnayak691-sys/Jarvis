@@ -437,10 +437,10 @@
   }
 
   // ---------- Picture generation (AI Horde) ----------
-  const LS_HORDE = 'jarvis_horde_key';
+  const LS_stability = 'jarvis_stability_key';
   const LS_GEN = 'jarvis_gen_v1';
-  const HORDE = 'https://aihorde.net/api/v2/generate';
-  const DEFAULT_HORDE_KEY = '0000000000';
+  const stability = 'https://api.stability.ai/v2beta/stable-image/generate/core';
+  const DEFAULT_stability_KEY = 'sk-VLJyOimyejP9B1HvZWEabVYAlKh9LcgEzkkxE5N7ScAHroMq';
   // Triggers: "draw a cat", "imagine a castle", "/image a dragon", "generate an image of a robot" ...
   const DRAW_RE = /^\s*(?:\/(?:image|draw|imagine)|draw(?: me)?|imagine|paint|(?:generate|create|make)(?: me)?(?: an?)? (?:image|picture|photo)(?: of)?)\b\s*[:,\-]?\s*(\S[\s\S]*)$/i;
 
