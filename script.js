@@ -329,7 +329,7 @@
       chats.unshift(copy);
       localStorage.setItem('jarvis_chats_v1', JSON.stringify(chats));
       localStorage.setItem('jarvis_active_chat_id', copy.id);
-      try { sessionStorage.setItem('jv_skip_splash', '1'); } catch (e) {}
+      try { sessionStorage.setItem('jv_skip_splash', '1'); sessionStorage.setItem('jv_keep_chat', '1'); } catch (e) {}
       location.reload();
     } catch (e) {
       toast('Could not branch this chat');
@@ -1218,6 +1218,142 @@
     render();
   }
 
+  // ---------- "Thinking..." look, summary sheet and smooth motion ----------
+  const uiCss = document.createElement('style');
+  uiCss.textContent = `
+    /* Thinking line instead of the old blue box */
+    #messages-list .markdown-body details.think-block { background:none !important; border:0 !important; padding:0 !important;
+      margin:2px 0 12px !important; font-size:inherit !important; }
+    #messages-list .markdown-body details.think-block > div { display:none !important; }
+    #messages-list .markdown-body details.think-block > summary { display:inline-flex; align-items:center; list-style:none; cursor:pointer;
+      color:#8a8f98 !important; font-weight:400 !important; font-size:16px; padding:6px 0; user-select:none; -webkit-tap-highlight-color:transparent; }
+    .dark #messages-list .markdown-body details.think-block > summary { color:#9ca3af !important; }
+    #messages-list .markdown-body details.think-block > summary::-webkit-details-marker { display:none; }
+    #messages-list .markdown-body details.think-block > summary::after { content:""; width:7px; height:7px; margin-left:9px;
+      border-right:2px solid currentColor; border-top:2px solid currentColor; transform:rotate(45deg); opacity:.8; }
+    #messages-list .markdown-body details.think-block[open] > summary::before { content:""; width:7px; height:7px; border-radius:50%;
+      background:#d97757; box-shadow:13px 0 0 #d97757; margin-right:22px; animation:jv-think 1.1s ease-in-out infinite; }
+    #messages-list .markdown-body.typing-cursor:empty { min-height:30px; }
+    #messages-list .markdown-body.typing-cursor:empty::after { display:none; }
+    #messages-list .markdown-body.typing-cursor:empty::before { content:"Thinking..."; color:#8a8f98; font-size:16px; line-height:30px;
+      display:inline-block; padding-left:34px; background:radial-gradient(circle at 4px 50%, #d97757 3.5px, transparent 4.5px),
+      radial-gradient(circle at 17px 50%, #d97757 3.5px, transparent 4.5px); background-repeat:no-repeat; animation:jv-think 1.4s ease-in-out infinite; }
+    @keyframes jv-think { 0%,100% { opacity:.4; } 50% { opacity:1; } }
+
+    /* Summary bottom sheet */
+    #jv-sheet { position:fixed; inset:0; z-index:9800; }
+    #jv-sheet .jv-sb { position:absolute; inset:0; background:rgba(0,0,0,.45); opacity:0; transition:opacity .32s ease; }
+    #jv-sheet.on .jv-sb { opacity:1; }
+    #jv-sheet .jv-sp { position:absolute; left:0; right:0; bottom:0; min-height:42vh; max-height:80vh; display:flex; flex-direction:column;
+      background:#fff; color:#111; border-radius:28px 28px 0 0; padding-bottom:env(safe-area-inset-bottom);
+      transform:translateY(100%); transition:transform .4s cubic-bezier(.22,1,.36,1); font-family:system-ui,-apple-system,sans-serif; }
+    #jv-sheet.on .jv-sp { transform:none; }
+    .dark #jv-sheet .jv-sp { background:#1f1f1f; color:#eee; }
+    #jv-sheet .jv-grab { width:44px; height:5px; border-radius:3px; background:rgba(128,128,128,.55); margin:12px auto 4px; flex:none; }
+    #jv-sheet .jv-sh { position:relative; display:flex; align-items:center; justify-content:center; height:56px; flex:none; font-weight:600; font-size:20px; }
+    #jv-sheet .jv-sh button { position:absolute; left:14px; top:8px; width:40px; height:40px; border:0; background:none; color:inherit; cursor:pointer; border-radius:50%; }
+    #jv-sheet .jv-sbody { overflow:auto; padding:10px 22px 28px; flex:1; }
+    #jv-sheet .jv-title { display:flex; align-items:center; gap:14px; font-weight:600; font-size:19px; margin-bottom:6px; }
+    #jv-sheet .jv-ico { width:34px; height:34px; border:1px solid rgba(128,128,128,.5); border-radius:9px; display:inline-flex; align-items:center; justify-content:center; }
+    #jv-sheet .jv-tl { margin-left:16px; padding-left:24px; border-left:2px solid rgba(128,128,128,.35); }
+    #jv-sheet .jv-it { position:relative; font-size:17px; line-height:1.5; padding:8px 0; }
+    #jv-sheet .jv-it::before { content:""; position:absolute; left:-31px; top:17px; width:10px; height:10px; border-radius:50%; background:rgba(128,128,128,.75); }
+    #jv-sheet .jv-it.live::before { background:#d97757; animation:jv-think 1.1s ease-in-out infinite; }
+
+    /* Smooth menu, new chat and pop-ups */
+    #sidebar { transition:transform .34s cubic-bezier(.22,1,.36,1) !important; will-change:transform; }
+    @media (max-width:767px) {
+      #sidebar-backdrop { transition:opacity .3s ease, visibility .3s; }
+      #sidebar-backdrop.hidden { display:block !important; opacity:0; visibility:hidden; pointer-events:none; }
+      #sidebar:not(.-translate-x-full) { box-shadow:10px 0 40px rgba(0,0,0,.2); }
+    }
+    #new-chat-btn { transition:transform .15s ease, background-color .2s ease; }
+    #new-chat-btn:active { transform:scale(.96); }
+    #chat-container.jv-swap { animation:jv-swapin .42s cubic-bezier(.22,1,.36,1); }
+    @keyframes jv-swapin { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:none; } }
+    #settings-modal.flex, #system-prompt-modal.flex, #rename-modal.flex { animation:jv-fade .22s ease; }
+    #settings-modal.flex > div, #system-prompt-modal.flex > div, #rename-modal.flex > div { animation:jv-pop .32s cubic-bezier(.22,1,.36,1); }
+    @keyframes jv-fade { from { opacity:0; } to { opacity:1; } }
+    @keyframes jv-pop { from { opacity:0; transform:translateY(14px) scale(.97); } to { opacity:1; transform:none; } }
+    @media (prefers-reduced-motion: reduce) {
+      #sidebar, #chat-container.jv-swap, #jv-sheet .jv-sp, #jv-sheet .jv-sb, #settings-modal.flex, #settings-modal.flex > div { animation:none !important; transition:none !important; }
+    }`;
+  document.head.appendChild(uiCss);
+
+  const NEW_CHAT_AFTER_MS = 5 * 60 * 1000;   // coming back after this long opens a new chat
+  let sheet = null;
+
+  function thinkText(details) {
+    if (!details) return '';
+    const d = Array.from(details.children).find(c => c.tagName === 'DIV');
+    if (!d) return '';
+    const c = d.cloneNode(true);
+    c.querySelectorAll('br').forEach(b => b.replaceWith('\n'));
+    return (c.textContent || '').trim();
+  }
+
+  function closeThinkSheet() {
+    if (!sheet) return;
+    const sh = sheet; sheet = null;
+    clearInterval(sh.timer);
+    document.removeEventListener('keydown', sh.onKey);
+    sh.el.classList.remove('on');
+    setTimeout(() => sh.el.remove(), 380);
+  }
+
+  function openThinkSheet(idx) {
+    closeThinkSheet();
+    const list = document.getElementById('messages-list');
+    const el = document.createElement('div');
+    el.id = 'jv-sheet';
+    el.innerHTML = '<div class="jv-sb"></div><div class="jv-sp"><div class="jv-grab"></div>' +
+      '<div class="jv-sh"><button type="button" data-x aria-label="Close">' + svg('close', 22) + '</button><span>Summary</span></div>' +
+      '<div class="jv-sbody"></div></div>';
+    document.body.appendChild(el);
+    const body = el.querySelector('.jv-sbody'), panel = el.querySelector('.jv-sp');
+    const sh = sheet = { el, last: null, timer: null, onKey: e => { if (e.key === 'Escape') closeThinkSheet(); } };
+
+    const render = () => {
+      const d = list.querySelectorAll('.think-block')[idx];
+      if (!d) return;
+      const live = d.hasAttribute('open');
+      const t = thinkText(d);
+      const key = t + '|' + live;
+      if (key === sh.last) return;
+      sh.last = key;
+      const nearEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
+      const items = t.split(/\n+/).map(x => x.trim()).filter(Boolean);
+      body.innerHTML = '<div class="jv-title"><span class="jv-ico">' + svg('search', 18) + '</span><span>' + (live ? 'Thinking...' : 'Thought process') + '</span></div><div class="jv-tl"></div>';
+      const tl = body.querySelector('.jv-tl');
+      items.forEach((x, i) => {
+        const p = document.createElement('div');
+        p.className = 'jv-it' + (live && i === items.length - 1 ? ' live' : '');
+        p.textContent = x;
+        tl.appendChild(p);
+      });
+      if (nearEnd) body.scrollTop = body.scrollHeight;
+    };
+    render();
+    sh.timer = setInterval(render, 350);
+    document.addEventListener('keydown', sh.onKey);
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
+
+    el.addEventListener('click', e => { if (e.target.closest('[data-x]') || e.target.classList.contains('jv-sb')) closeThinkSheet(); });
+    // drag the sheet down to close it
+    let y0 = null, dy = 0;
+    const head = el.querySelector('.jv-grab'), hdr = el.querySelector('.jv-sh');
+    [head, hdr].forEach(h => {
+      h.addEventListener('touchstart', e => { y0 = e.touches[0].clientY; dy = 0; panel.style.transition = 'none'; }, { passive: true });
+      h.addEventListener('touchmove', e => { if (y0 === null) return; dy = Math.max(0, e.touches[0].clientY - y0); panel.style.transform = 'translateY(' + dy + 'px)'; }, { passive: true });
+      h.addEventListener('touchend', () => {
+        if (y0 === null) return;
+        panel.style.transition = ''; panel.style.transform = '';
+        if (dy > 90) closeThinkSheet();
+        y0 = null;
+      });
+    });
+  }
+
   // ---------- Install Jarvis as an app + launch shortcuts ----------
   let installEvt = null;
   function refreshInstall() {
@@ -1382,6 +1518,49 @@
       stopSpeaking();
       speakReply = ALWAYS_SPEAK || voiceSend;
     }, true);
+
+    // Tap "Thinking..." / "Thought process" to read the reasoning in a bottom sheet
+    list.addEventListener('click', e => {
+      const sm = e.target.closest('details.think-block > summary');
+      if (!sm) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const idx = Array.from(list.querySelectorAll('.think-block')).indexOf(sm.parentElement);
+      if (idx >= 0) openThinkSheet(idx);
+    }, true);
+
+    // Smooth change when the chat switches (new chat, picking an old chat)
+    const swap = () => {
+      const m = document.getElementById('chat-container');
+      if (!m) return;
+      m.classList.remove('jv-swap');
+      void m.offsetWidth;
+      m.classList.add('jv-swap');
+    };
+    let lastChat = store.get('jarvis_active_chat_id');
+    setInterval(() => { const c = store.get('jarvis_active_chat_id'); if (c !== lastChat) { lastChat = c; swap(); } }, 150);
+    const newChatBtn = document.getElementById('new-chat-btn');
+    if (newChatBtn) newChatBtn.addEventListener('click', swap);
+
+    // Always open in a fresh chat (not after a page reload or when branching)
+    const keepChat = (() => {
+      try { if (sessionStorage.getItem('jv_keep_chat')) { sessionStorage.removeItem('jv_keep_chat'); return true; } } catch (e) {}
+      try { const n = performance.getEntriesByType('navigation')[0]; return !!(n && n.type === 'reload'); } catch (e) {}
+      return false;
+    })();
+    const startFresh = () => {
+      if (newChatBtn) {
+        newChatBtn.click();
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();   // keep the keyboard closed
+      }
+    };
+    if (!keepChat) startFresh();
+    let hiddenAt = 0;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { hiddenAt = Date.now(); return; }
+      if (hiddenAt && Date.now() - hiddenAt > NEW_CHAT_AFTER_MS && !generating() && !call) startFresh();
+      hiddenAt = 0;
+    });
 
     // Launch shortcuts: ...?voice=1 opens voice chat, ...?new=1 starts a fresh chat
     try {
