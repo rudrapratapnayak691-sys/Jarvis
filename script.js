@@ -1814,4 +1814,157 @@
       settingsBtn.parentElement.insertBefore(nb, settingsBtn);
     }
 
-    form.addEventListener('submit', e => { if (tryDraw() || tryCall() ||
+    form.addEventListener('submit', e => { if (tryDraw() || tryCall() || tryNote() || trySearch()) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && (tryDraw() || tryCall() || tryNote() || trySearch())) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let speakReply = ALWAYS_SPEAK, busy = false;
+    const generating = () => !stopIcon.classList.contains('hidden');
+
+    // Camera button (recognise me)
+    const camBtn = document.createElement('button');
+    camBtn.type = 'button';
+    camBtn.textContent = '📷';
+    camBtn.title = 'Camera: recognise me';
+    camBtn.setAttribute('aria-label', 'Camera: recognise me');
+    camBtn.style.cssText = 'padding:6px;font-size:18px;flex-shrink:0;cursor:pointer';
+    camBtn.onclick = () => { unlockAudio(); openCamera(); };
+    form.insertBefore(camBtn, send);
+
+    // Button 1: voice typing (speech to text into the message box)
+    const micBtn = document.createElement('button');
+    micBtn.type = 'button';
+    micBtn.className = 'jv-iconbtn';
+    micBtn.title = 'Voice typing';
+    micBtn.setAttribute('aria-label', 'Voice typing');
+    micBtn.innerHTML = svg('mic', 22);
+    form.insertBefore(micBtn, send);
+
+    let dict = null;
+    micBtn.onclick = () => {
+      unlockAudio();
+      stopSpeaking();
+      if (!SR) { toast('Voice typing needs Chrome or Edge.', 3500); return; }
+      if (dict) { try { dict.stop(); } catch (e) {} return; }
+      if (call) return;
+      const rec = new SR();
+      rec.lang = listenLang();
+      rec.interimResults = true;
+      rec.continuous = false;
+      const base = input.value ? input.value.replace(/\s+$/, '') + ' ' : '';
+      rec.onstart = () => micBtn.classList.add('jv-rec');
+      rec.onresult = e => {
+        let t = '';
+        for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+        input.value = base + t;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Microphone blocked. Allow it for this site.', 4000); };
+      rec.onend = () => { dict = null; micBtn.classList.remove('jv-rec'); };
+      dict = rec;
+      try { rec.start(); } catch (e) { dict = null; }
+    };
+
+    // Button 2: "Chat with Jarvis" (blue wave button, takes the place of Send while the box is empty)
+    const callBtn = document.createElement('button');
+    callBtn.type = 'button';
+    callBtn.className = 'jv-callbtn';
+    callBtn.title = 'Chat with Jarvis';
+    callBtn.setAttribute('aria-label', 'Chat with Jarvis');
+    callBtn.innerHTML = svg('wave', 18);
+    form.insertBefore(callBtn, send);
+    callBtn.onclick = () => { if (dict) { try { dict.stop(); } catch (e) {} } startCall({ form, input, generating }); };
+
+    const refreshSwap = () => {
+      const showSend = generating() || input.value.trim() !== '';
+      send.style.display = showSend ? '' : 'none';
+      callBtn.style.display = showSend ? 'none' : '';
+    };
+    input.addEventListener('input', refreshSwap);
+    setInterval(refreshSwap, 200);
+    refreshSwap();
+
+    form.addEventListener('submit', () => {
+      unlockAudio();
+      stopSpeaking();
+      speakReply = ALWAYS_SPEAK || voiceSend;
+    }, true);
+
+    // Tap "Thinking..." / "Thought process" to read the reasoning in a bottom sheet
+    list.addEventListener('click', e => {
+      const sm = e.target.closest('details.think-block > summary');
+      if (!sm) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const idx = Array.from(list.querySelectorAll('.think-block')).indexOf(sm.parentElement);
+      if (idx >= 0) openThinkSheet(idx);
+    }, true);
+
+    // Smooth change when the chat switches (new chat, picking an old chat)
+    const swap = () => {
+      const m = document.getElementById('chat-container');
+      if (!m) return;
+      m.classList.remove('jv-swap');
+      void m.offsetWidth;
+      m.classList.add('jv-swap');
+    };
+    let lastChat = store.get('jarvis_active_chat_id');
+    setInterval(() => { const c = store.get('jarvis_active_chat_id'); if (c !== lastChat) { lastChat = c; swap(); } }, 150);
+    const newChatBtn = document.getElementById('new-chat-btn');
+    if (newChatBtn) newChatBtn.addEventListener('click', swap);
+
+    // Always open in a fresh chat (not after a page reload or when branching)
+    const keepChat = (() => {
+      try { if (sessionStorage.getItem('jv_keep_chat')) { sessionStorage.removeItem('jv_keep_chat'); return true; } } catch (e) {}
+      try { const n = performance.getEntriesByType('navigation')[0]; return !!(n && n.type === 'reload'); } catch (e) {}
+      return false;
+    })();
+    const startFresh = () => {
+      if (newChatBtn) {
+        newChatBtn.click();
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();   // keep the keyboard closed
+      }
+    };
+    if (!keepChat) startFresh();
+    let hiddenAt = 0;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { hiddenAt = Date.now(); return; }
+      if (hiddenAt && Date.now() - hiddenAt > NEW_CHAT_AFTER_MS && !generating() && !call) startFresh();
+      hiddenAt = 0;
+    });
+
+    // Launch shortcuts: ...?voice=1 opens voice chat, ...?new=1 starts a fresh chat
+    try {
+      const params = new URLSearchParams(location.search);
+      if (params.get('voice') || params.get('new')) {
+        history.replaceState(null, '', location.pathname + location.hash);
+        if (params.get('new')) { const nb = document.getElementById('new-chat-btn'); if (nb) nb.click(); }
+        if (params.get('voice')) setTimeout(() => startCall({ form, input, generating, waitForTap: true }), 500);
+      }
+    } catch (e) {}
+
+    // When the reply finishes streaming, speak it (the text stays on screen)
+    new MutationObserver(() => {
+      if (generating()) { busy = true; return; }
+      if (!busy) return;
+      busy = false;
+      if (pendingNote) {
+        const pn = pendingNote; pendingNote = null;
+        const raw = Date.now() - pn.at < 5 * 60 * 1000 ? lastReplyRaw() : null;
+        if (raw && raw.trim()) { const n = addNote(pn.title, raw); snack('Saved to Notes', 'Open', () => openNotes(n.id)); }
+        else toast('Could not save the note', 2500);
+      }
+      if (!speakReply) return;
+      const replies = list.querySelectorAll('.markdown-body');
+      if (!replies.length) return;
+      const copy = replies[replies.length - 1].cloneNode(true);
+      copy.querySelectorAll('.think-block, .jv-card, pre').forEach(el => el.remove());
+      speak(copy.textContent);
+    }).observe(stopIcon, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
