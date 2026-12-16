@@ -251,6 +251,13 @@
     wave: '<line x1="4" x2="4" y1="10" y2="14"/><line x1="8" x2="8" y1="6" y2="18"/><line x1="12" x2="12" y1="3" y2="21"/><line x1="16" x2="16" y1="7" y2="17"/><line x1="20" x2="20" y1="10" y2="14"/>',
     close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     menu: '<line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="14" y1="15" y2="15"/>',
+    doc: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><line x1="8" x2="16" y1="13" y2="13"/><line x1="8" x2="16" y1="17" y2="17"/>',
+    code: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+    back: '<path d="m15 18-6-6 6-6"/>',
+    plus: '<line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/>',
+    trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
     sliders: '<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>'
   };
   const svg = (name, size) => '<svg width="' + (size || 20) + '" height="' + (size || 20) +
@@ -306,8 +313,8 @@
   }
 
   const hash = str => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
-  const fullText = body => { const c = body.cloneNode(true); c.querySelectorAll('.think-block').forEach(e => e.remove()); return (c.innerText || c.textContent || '').trim(); };
-  const spokenText = body => { const c = body.cloneNode(true); c.querySelectorAll('.think-block, pre').forEach(e => e.remove()); return (c.textContent || '').trim(); };
+  const fullText = body => { const c = body.cloneNode(true); c.querySelectorAll('.think-block, .jv-chead').forEach(e => e.remove()); return (c.innerText || c.textContent || '').trim(); };
+  const spokenText = body => { const c = body.cloneNode(true); c.querySelectorAll('.think-block, .jv-card, pre').forEach(e => e.remove()); return (c.textContent || '').trim(); };
 
   function closeMenu() { const m = document.querySelector('.jv-menu'); if (m) m.remove(); }
 
@@ -350,6 +357,7 @@
     const m = document.createElement('div');
     m.className = 'jv-menu';
     m.innerHTML = '<button type="button" data-a="branch">' + svg('branch', 18) + '<span>Branch in new chat</span></button>' +
+      '<button type="button" data-a="note">' + svg('doc', 18) + '<span>Save to Notes</span></button>' +
       '<button type="button" data-a="search">' + svg('search', 18) + '<span>Search the web</span></button>';
     document.body.appendChild(m);
     const r = btn.getBoundingClientRect(), mw = m.offsetWidth, mh = m.offsetHeight;
@@ -363,6 +371,7 @@
       if (!b) return;
       closeMenu();
       if (b.dataset.a === 'branch') branchFrom(wrapper, list);
+      else if (b.dataset.a === 'note') saveReplyToNotes(wrapper, list);
       else {
         const q = questionFor(wrapper, fullText(body)).replace(/\s+/g, ' ').slice(0, 200);
         window.open('https://www.google.com/search?q=' + encodeURIComponent(q), '_blank', 'noopener');
@@ -430,6 +439,7 @@
         const body = wrapper.querySelector('.markdown-body');
         if (!body || body.classList.contains('typing-cursor') || body.classList.contains('text-red-600')) return;
         const holder = body.parentElement;
+        decorateCode(body);
         if (holder.querySelector('.jv-actions') || !body.textContent.trim()) return;
         holder.appendChild(buildActions(wrapper, body, list));
       });
@@ -632,17 +642,25 @@
   }
 
   // Adds the search results to the message the chat model receives (the chat itself only shows what you typed)
+  const FORMAT_HINT = '\n\nFormatting rule: only when the user asks for a ready-to-copy prompt, document or code, put that part inside a fenced code block (```text for prompts, ```markdown for documents with headings, or the right language for code). Keep every other answer as normal text.';
   const nativeFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
   if (nativeFetch) window.fetch = function (input, init) {
     try {
       const url = typeof input === 'string' ? input : (input && input.url) || '';
-      if (pendingSearch && /openrouter\.ai\/api\/v1\/chat\/completions/.test(url) && init && typeof init.body === 'string') {
+      if (/openrouter\.ai\/api\/v1\/chat\/completions/.test(url) && init && typeof init.body === 'string') {
         const body = JSON.parse(init.body);
-        for (let i = body.messages.length - 1; i >= 0; i--) {
-          if (body.messages[i].role === 'user') { body.messages[i].content += '\n\n' + pendingSearch; break; }
+        if (Array.isArray(body.messages)) {
+          const sys = body.messages.find(m => m.role === 'system');
+          if (sys && typeof sys.content === 'string') sys.content += FORMAT_HINT;
+          else body.messages.unshift({ role: 'system', content: FORMAT_HINT.trim() });
+          if (pendingSearch) {
+            for (let i = body.messages.length - 1; i >= 0; i--) {
+              if (body.messages[i].role === 'user') { body.messages[i].content += '\n\n' + pendingSearch; break; }
+            }
+            pendingSearch = '';
+          }
+          init = Object.assign({}, init, { body: JSON.stringify(body) });
         }
-        pendingSearch = '';
-        init = Object.assign({}, init, { body: JSON.stringify(body) });
       }
     } catch (e) {}
     return nativeFetch(input, init);
@@ -1354,6 +1372,292 @@
     });
   }
 
+  // ---------- Copy cards for prompts and code ----------
+  const cardCss = document.createElement('style');
+  cardCss.textContent = `
+    .jv-card { margin:12px 0; border:1px solid rgba(128,128,128,.3); border-radius:18px; background:#f7f7f8; color:#1f1f1f; overflow:hidden; }
+    .dark .jv-card { background:#1e1f20; color:#e3e3e3; border-color:rgba(255,255,255,.12); }
+    .jv-chead { display:flex; align-items:center; justify-content:space-between; padding:8px 10px 2px 16px; font-size:15px; color:#8a8f98; }
+    .jv-clabel { display:inline-flex; align-items:center; gap:8px; }
+    .jv-cacts { display:inline-flex; gap:2px; }
+    .jv-cacts button { background:none; border:0; color:#6b7280; padding:8px; border-radius:50%; cursor:pointer; display:inline-flex; line-height:0; }
+    .dark .jv-cacts button { color:#9ca3af; }
+    .jv-cacts button:hover { background:rgba(128,128,128,.18); }
+    .markdown-body .jv-card pre { margin:0 !important; border:0 !important; border-radius:0 !important; background:transparent !important;
+      color:inherit !important; padding:4px 16px 16px !important; }
+    .jv-card.jv-prose pre, .jv-card.jv-prose pre code { white-space:pre-wrap; font-family:inherit; font-size:1rem; line-height:1.6; }
+    .jv-card .jv-md { padding:2px 16px 14px; }
+    .jv-snack { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(110px + env(safe-area-inset-bottom)); z-index:10003;
+      background:#1f1f1f; color:#fff; border-radius:999px; padding:6px 8px 6px 18px; display:flex; align-items:center; gap:12px;
+      font:14px system-ui,sans-serif; box-shadow:0 6px 24px rgba(0,0,0,.35); }
+    .jv-snack button { background:#2563eb; color:#fff; border:0; border-radius:999px; padding:8px 14px; font:600 14px system-ui,sans-serif; cursor:pointer; }`;
+  document.head.appendChild(cardCss);
+
+  const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function safeHtml(html) {
+    const t = document.createElement('template');
+    t.innerHTML = html;
+    t.content.querySelectorAll('script,iframe,object,embed,form,style,link').forEach(n => n.remove());
+    t.content.querySelectorAll('*').forEach(n => {
+      Array.from(n.attributes).forEach(a => {
+        const nm = a.name.toLowerCase(), v = (a.value || '').toLowerCase().trim();
+        if (nm.startsWith('on') || ((nm === 'href' || nm === 'src') && v.startsWith('javascript:'))) n.removeAttribute(a.name);
+      });
+      if (n.tagName === 'A') { n.target = '_blank'; n.rel = 'noopener noreferrer'; }
+    });
+    return t.innerHTML;
+  }
+  const renderMd = text => (typeof marked !== 'undefined' && marked.parse) ? safeHtml(marked.parse(text)) : '<p style="white-space:pre-wrap">' + esc(text) + '</p>';
+
+  function snack(msg, label, fn) {
+    const old = document.querySelector('.jv-snack');
+    if (old) old.remove();
+    const sn = document.createElement('div');
+    sn.className = 'jv-snack';
+    sn.innerHTML = '<span></span><button type="button"></button>';
+    sn.firstChild.textContent = msg;
+    sn.lastChild.textContent = label;
+    sn.lastChild.onclick = () => { sn.remove(); fn(); };
+    document.body.appendChild(sn);
+    setTimeout(() => sn.remove(), 6000);
+  }
+
+  const LANG_NAMES = { js: 'JavaScript', javascript: 'JavaScript', ts: 'TypeScript', typescript: 'TypeScript', py: 'Python', python: 'Python', sh: 'Shell',
+    bash: 'Shell', shell: 'Shell', html: 'HTML', css: 'CSS', json: 'JSON', java: 'Java', cpp: 'C++', c: 'C', cs: 'C#', go: 'Go', rust: 'Rust', sql: 'SQL', yaml: 'YAML', xml: 'XML' };
+  const PROSE_LANGS = ['', 'text', 'txt', 'prompt', 'plaintext', 'plain'];
+  const DOC_LANGS = ['markdown', 'md', 'writing', 'document', 'doc', 'note', 'notes'];
+
+  function decorateCode(root) {
+    root.querySelectorAll('pre').forEach(pre => {
+      if (pre.closest('.jv-card')) return;
+      const code = pre.querySelector('code');
+      const raw = ((code || pre).textContent || '').replace(/\n$/, '');
+      if (!raw.trim()) return;
+      const cm = code && /language-([\w+#-]+)/.exec(code.className || '');
+      const lang = cm ? cm[1].toLowerCase() : '';
+      const isDoc = DOC_LANGS.includes(lang), isProse = PROSE_LANGS.includes(lang);
+      const label = isDoc ? 'Writing' : isProse ? 'Prompt' : (LANG_NAMES[lang] || titleCase(lang));
+      const card = document.createElement('div');
+      card.className = 'jv-card' + (isProse ? ' jv-prose' : '');
+      const head = document.createElement('div');
+      head.className = 'jv-chead';
+      head.innerHTML = '<span class="jv-clabel">' + svg(isDoc || isProse ? 'doc' : 'code', 18) + '<span>' + esc(label) + '</span></span><span class="jv-cacts"></span>';
+      const acts = head.querySelector('.jv-cacts');
+      const mk = (name, title, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.title = title; b.setAttribute('aria-label', title); b.innerHTML = svg(name, 20);
+        b.addEventListener('click', e => { e.stopPropagation(); fn(b); });
+        acts.appendChild(b);
+      };
+      mk('copy', 'Copy', async b => {
+        const ok = await copyText(raw);
+        b.innerHTML = svg(ok ? 'check' : 'copy', 20);
+        toast(ok ? 'Copied' : 'Could not copy');
+        setTimeout(() => { b.innerHTML = svg('copy', 20); }, 1500);
+      });
+      mk('share', 'Share', async () => {
+        if (navigator.share) { try { await navigator.share({ text: raw }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+        toast((await copyText(raw)) ? 'Copied to share' : 'Could not share');
+      });
+      pre.parentNode.insertBefore(card, pre);
+      card.appendChild(head);
+      if (isDoc) {
+        const md = document.createElement('div');
+        md.className = 'jv-md';
+        md.innerHTML = renderMd(raw);
+        card.appendChild(md);
+        pre.remove();
+      } else card.appendChild(pre);
+    });
+  }
+
+  // ---------- Notes ----------
+  const LS_NOTES = 'jarvis_notes_v1', LS_NSORT = 'jarvis_notes_sort';
+  const OPEN_NOTES_RE = /^\s*(?:please\s+)?(?:open|show|view|go to)\s+(?:my\s+)?notes?(?:\s+app)?\s*[.!]*$/i;
+  const NOTE_DOWN_RE = /^\s*(?:please\s+)?(?:note\s+down|make\s+a\s+note(?:\s+(?:of|that))?|take\s+a\s+note(?:\s+(?:of|that))?|add\s+a\s+note)\s*[:,\-]?\s*(\S[\s\S]*)$/i;
+  const SAVE_CLAUSE = /(?:[,;]?\s*(?:and|then|also)\s+)?(?:please\s+)?\b(?:save|store|put|add|keep)\s+(?:(?:it|this|that|them|these|all)\s+|the\s+(?:answer|result|results|list|reply|response)\s+)?(?:down\s+)?(?:in|to|into|on)\s+(?:my\s+|the\s+)?notes?(?:\s*app)?\b[.!?]*/i;
+  const NOTE_RULES = '[Write the answer as a note that will be saved in the user\'s Notes app. Start with a short title line, then a clean numbered or bulleted list in logical order (rankings by rank, events oldest first) with one short line of detail per item. Use only the facts from the web results above when they are given. Do not put the note inside a code block and do not mention saving.]';
+  let pendingNote = null;
+
+  const readNotes = () => { try { const a = JSON.parse(store.get(LS_NOTES) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+  const writeNotes = a => store.set(LS_NOTES, JSON.stringify(a));
+  const stripThink = t => String(t || '').replace(/<think>[\s\S]*?<\/think>\s*/gi, '').replace(/<think>[\s\S]*$/i, '').trim();
+  function addNote(title, body) {
+    const n = { id: 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), title: String(title || 'Untitled').slice(0, 80), body: body || '', created: Date.now(), updated: Date.now() };
+    const a = readNotes(); a.push(n); writeNotes(a);
+    return n;
+  }
+  function titleFromText(t) {
+    const line = String(t).split('\n').map(x => x.replace(/^[#>*\-\s\d.)]+/, '').replace(/[*_`]/g, '').trim()).find(Boolean) || 'Note';
+    return line.length > 60 ? line.slice(0, 57) + '...' : line;
+  }
+  function titleFromTopic(t) {
+    const x = String(t).replace(/^\s*(?:please\s+)?(?:write|make|create|generate|give\s+me|give|list|find|show\s+me|tell\s+me|prepare|search\s+for|search)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+)?(?:list\s+of\s+)?/i, '').replace(/[.!?]+$/, '').trim() || String(t).trim();
+    return titleCase(x.length > 60 ? x.slice(0, 57) + '...' : x);
+  }
+  function lastReplyRaw() {
+    try {
+      const chats = JSON.parse(store.get('jarvis_chats_v1') || '[]');
+      const chat = chats.find(c => c.id === store.get('jarvis_active_chat_id'));
+      if (!chat) return null;
+      for (let i = chat.messages.length - 1; i >= 0; i--) {
+        const m = chat.messages[i];
+        if (m.role === 'assistant' && !m.isError && m.content) return stripThink(m.content);
+      }
+    } catch (e) {}
+    return null;
+  }
+  function replyRawAt(wrapper, list) {
+    try {
+      const chats = JSON.parse(store.get('jarvis_chats_v1') || '[]');
+      const chat = chats.find(c => c.id === store.get('jarvis_active_chat_id'));
+      const idx = stateChildren(list).indexOf(wrapper);
+      const m = chat && chat.messages[idx];
+      return m && m.content ? stripThink(m.content) : null;
+    } catch (e) { return null; }
+  }
+  function saveReplyToNotes(wrapper, list) {
+    const raw = replyRawAt(wrapper, list);
+    if (!raw) { toast('Could not save this reply', 2500); return; }
+    const n = addNote(titleFromText(raw), raw);
+    snack('Saved to Notes', 'Open', () => openNotes(n.id));
+  }
+
+  const notesCss = document.createElement('style');
+  notesCss.textContent = `
+    #jv-notes { position:fixed; inset:0; z-index:9650; display:flex; flex-direction:column; background:#fafafa; color:#111;
+      font-family:system-ui,-apple-system,sans-serif; opacity:0; transform:translateY(24px);
+      transition:transform .36s cubic-bezier(.22,1,.36,1), opacity .26s ease; }
+    #jv-notes.on { opacity:1; transform:none; }
+    .dark #jv-notes { background:#131314; color:#e3e3e3; }
+    #jv-notes .jv-ntop { display:flex; align-items:center; gap:6px; padding:calc(10px + env(safe-area-inset-top)) 12px 8px; }
+    #jv-notes .jv-nbtn { border:0; background:none; color:inherit; padding:9px; border-radius:50%; cursor:pointer; display:inline-flex; line-height:0; font:600 14px system-ui,sans-serif; }
+    #jv-notes .jv-nbtn.txt { border-radius:12px; padding:9px 12px; line-height:1.2; }
+    #jv-notes .jv-nbtn:hover { background:rgba(128,128,128,.18); }
+    #jv-notes .jv-nh { flex:1; font-weight:700; font-size:24px; }
+    #jv-notes .jv-nsearch { margin:2px 16px 8px; padding:12px 16px; border:0; border-radius:14px; background:#fff; color:inherit; font:16px system-ui,sans-serif; outline:none; box-shadow:0 1px 6px rgba(0,0,0,.1); }
+    .dark #jv-notes .jv-nsearch { background:#1e1f20; }
+    #jv-notes .jv-nlist { flex:1; overflow:auto; padding-bottom:calc(28px + env(safe-area-inset-bottom)); }
+    #jv-notes .jv-ngrp { padding:14px 20px 6px; font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.07em; color:#8a8f98; }
+    #jv-notes .jv-ncard { margin:6px 16px; padding:14px 16px; border-radius:16px; background:#fff; cursor:pointer; box-shadow:0 1px 6px rgba(0,0,0,.08); }
+    .dark #jv-notes .jv-ncard { background:#1e1f20; }
+    #jv-notes .jv-ncard b { display:block; font-size:17px; margin-bottom:3px; }
+    #jv-notes .jv-ncard span { display:block; font-size:14px; color:#8a8f98; line-height:1.4; }
+    #jv-notes .jv-nempty { padding:60px 28px; text-align:center; color:#8a8f98; line-height:1.5; }
+    #jv-notes .jv-ntin { flex:1; min-width:0; border:0; background:none; color:inherit; font:700 20px system-ui,sans-serif; outline:none; }
+    #jv-notes .jv-nbody { flex:1; overflow:auto; padding:8px 18px calc(28px + env(safe-area-inset-bottom)); }
+    #jv-notes .jv-ntext { width:100%; min-height:62vh; border:0; background:none; color:inherit; font:16px/1.55 system-ui,sans-serif; outline:none; resize:none; }
+    #jv-notes .jv-nmeta { font-size:12px; color:#8a8f98; padding:0 0 10px; }`;
+  document.head.appendChild(notesCss);
+
+  const dayLabel = ts => {
+    const d = new Date(ts), t = new Date();
+    const sd = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const diff = Math.round((sd(t) - sd(d)) / 86400000);
+    if (diff === 0) return 'Today';
+    if (diff === 1) return 'Yesterday';
+    return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  };
+  const timeLabel = ts => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+  let notesUI = null;
+  function openNotes(openId) {
+    if (notesUI) { notesUI.open(openId || null); return; }
+    const el = document.createElement('div');
+    el.id = 'jv-notes';
+    document.body.appendChild(el);
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('on')));
+    let q = '', delArmed = 0;
+    const ui = notesUI = { el, open: null };
+    const close = () => { notesUI = null; el.classList.remove('on'); setTimeout(() => el.remove(), 380); };
+
+    function showList() {
+      const sort = store.get(LS_NSORT) || 'new';
+      el.innerHTML = '<div class="jv-ntop"><button type="button" class="jv-nbtn" data-a="close" aria-label="Close notes">' + svg('back', 24) + '</button>' +
+        '<div class="jv-nh">Notes</div><button type="button" class="jv-nbtn txt" data-a="sort">' + (sort === 'old' ? 'Oldest first' : 'Newest first') + '</button>' +
+        '<button type="button" class="jv-nbtn" data-a="new" aria-label="New note">' + svg('plus', 24) + '</button></div>' +
+        '<input class="jv-nsearch" data-q placeholder="Search notes" autocomplete="off" /><div class="jv-nlist" data-list></div>';
+      const qi = el.querySelector('[data-q]');
+      qi.value = q;
+      const fill = () => {
+        const box = el.querySelector('[data-list]');
+        const items = readNotes().filter(n => !q || (n.title + ' ' + n.body).toLowerCase().includes(q.toLowerCase()))
+          .sort((a, b) => sort === 'old' ? a.created - b.created : b.created - a.created);
+        if (!items.length) {
+          box.innerHTML = '<div class="jv-nempty">' + (q ? 'No notes match your search.' : 'No notes yet.<br>Try: "write top 10 universities and save it in notes".') + '</div>';
+          return;
+        }
+        let html = '', lastDay = '';
+        items.forEach(n => {
+          const day = dayLabel(n.created);
+          if (day !== lastDay) { html += '<div class="jv-ngrp">' + esc(day) + '</div>'; lastDay = day; }
+          const prev = n.body.replace(/[#>*_`\-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 110);
+          html += '<div class="jv-ncard" data-id="' + n.id + '"><b>' + esc(n.title) + '</b><span>' + esc(prev) + '</span><span>' + esc(timeLabel(n.created)) + '</span></div>';
+        });
+        box.innerHTML = html;
+      };
+      fill();
+      qi.addEventListener('input', () => { q = qi.value.trim(); fill(); });
+    }
+
+    function showNote(id, edit) {
+      const note = readNotes().find(n => n.id === id);
+      if (!note) { showList(); return; }
+      delArmed = 0;
+      el.innerHTML = '<div class="jv-ntop"><button type="button" class="jv-nbtn" data-a="list" aria-label="Back">' + svg('back', 24) + '</button>' +
+        '<input class="jv-ntin" data-t placeholder="Title" />' +
+        '<button type="button" class="jv-nbtn" data-a="mode" aria-label="Edit or read">' + svg(edit ? 'eye' : 'edit', 22) + '</button>' +
+        '<button type="button" class="jv-nbtn" data-a="copy" aria-label="Copy note">' + svg('copy', 22) + '</button>' +
+        '<button type="button" class="jv-nbtn" data-a="share" aria-label="Share note">' + svg('share', 22) + '</button>' +
+        '<button type="button" class="jv-nbtn" data-a="del" aria-label="Delete note">' + svg('trash', 22) + '</button></div>' +
+        '<div class="jv-nbody"><div class="jv-nmeta">' + esc(dayLabel(note.created) + ', ' + timeLabel(note.created)) + '</div><div data-c></div></div>';
+      const ti = el.querySelector('[data-t]'), cbox = el.querySelector('[data-c]');
+      ti.value = note.title;
+      const save = patch => { const a = readNotes(), n = a.find(x => x.id === id); if (!n) return; Object.assign(n, patch, { updated: Date.now() }); writeNotes(a); };
+      ti.addEventListener('input', () => save({ title: ti.value.slice(0, 80) }));
+      if (edit) {
+        cbox.innerHTML = '<textarea class="jv-ntext" data-b placeholder="Write here..."></textarea>';
+        const ta = cbox.querySelector('[data-b]');
+        ta.value = note.body;
+        ta.addEventListener('input', () => save({ body: ta.value }));
+        if (!note.body) ta.focus();
+      } else {
+        cbox.className = 'markdown-body';
+        cbox.innerHTML = note.body.trim() ? renderMd(note.body) : '<p style="opacity:.6">Empty note. Tap the pencil to write.</p>';
+        decorateCode(cbox);
+      }
+      el.dataset.note = id; el.dataset.edit = edit ? '1' : '';
+    }
+
+    ui.open = id => { if (id) showNote(id, false); else showList(); };
+
+    el.addEventListener('click', async e => {
+      const card = e.target.closest('[data-id]');
+      if (card) { showNote(card.dataset.id, false); return; }
+      const a = e.target.closest('[data-a]');
+      if (!a) return;
+      const act = a.dataset.a, id = el.dataset.note;
+      if (act === 'close') close();
+      else if (act === 'list') showList();
+      else if (act === 'sort') { store.set(LS_NSORT, (store.get(LS_NSORT) || 'new') === 'old' ? 'new' : 'old'); showList(); }
+      else if (act === 'new') { const n = addNote('Untitled', ''); showNote(n.id, true); }
+      else if (act === 'mode') showNote(id, !el.dataset.edit);
+      else if (act === 'copy' || act === 'share') {
+        const n = readNotes().find(x => x.id === id);
+        if (!n) return;
+        const text = n.title + '\n\n' + n.body;
+        if (act === 'share' && navigator.share) { try { await navigator.share({ title: n.title, text }); return; } catch (er) { if (er && er.name === 'AbortError') return; } }
+        toast((await copyText(text)) ? 'Copied' : 'Could not copy');
+      } else if (act === 'del') {
+        if (Date.now() - delArmed > 3000) { delArmed = Date.now(); toast('Tap the bin again to delete', 2500); return; }
+        writeNotes(readNotes().filter(n => n.id !== id));
+        showList();
+      }
+    });
+
+    if (openId) showNote(openId, false); else showList();
+  }
+
   // ---------- Install Jarvis as an app + launch shortcuts ----------
   let installEvt = null;
   function refreshInstall() {
@@ -1441,9 +1745,78 @@
       })();
       return true;
     };
-    form.addEventListener('submit', e => { if (tryDraw() || tryCall() || trySearch()) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
-    input.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && (tryDraw() || tryCall() || trySearch())) { e.preventDefault(); e.stopImmediatePropagation(); }
+    // Notes: "write top 10 universities and save it in notes", "note down ...", "save it to notes", "open notes"
+    const clearInput = () => { input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); };
+    const localReply = (ask, msg) => {
+      const list2 = document.getElementById('messages-list');
+      const els = makeGenEls('l' + Date.now().toString(36), ask, Date.now());
+      placeGen(list2, [els.user, els.bot], stateChildren(list2).length);
+      revealList(); applyHelmet();
+      els.body.textContent = msg;
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+      if (ALWAYS_SPEAK || voiceSend) speak(msg);
+    };
+    const runNoteSend = topic => {
+      searching = true;
+      (async () => {
+        let ctxText = '';
+        if (store.get(LS_SKEY).trim()) {
+          toast('🔎 Searching the web...', 20000);
+          try { ctxText = formatResults(topic, await searchWeb(topic)); hideToast(); }
+          catch (err) { toast('Search failed, writing from memory: ' + ((err && err.message) || err), 4500); }
+        }
+        pendingSearch = (ctxText ? ctxText + '\n\n' : '') + NOTE_RULES;
+        searching = false;
+        bypass = true;
+        try { form.requestSubmit(); } finally { bypass = false; }
+      })();
+    };
+    const tryNote = () => {
+      if (bypass) return false;
+      const txt = input.value.trim();
+      if (!txt) return false;
+      if (OPEN_NOTES_RE.test(txt)) { clearInput(); openNotes(); return true; }
+      let m = NOTE_DOWN_RE.exec(txt);
+      if (m) {
+        const body = m[1].trim();
+        clearInput();
+        const n = addNote(titleFromText(body), body);
+        localReply(txt, 'Noted, sir. I saved it in Notes.');
+        snack('Saved to Notes', 'Open', () => openNotes(n.id));
+        return true;
+      }
+      if (!SAVE_CLAUSE.test(txt)) return false;
+      if (searching) return true;   // already working on it: swallow repeated taps
+      const topic = txt.replace(SAVE_CLAUSE, ' ').replace(/\s+/g, ' ').replace(/^(?:please\s+)/i, '').replace(/[\s,;]+$/, '').trim();
+      if (topic.length < 3 || /^(?:this|that|it|these|them)$/i.test(topic)) {
+        clearInput();
+        const raw = lastReplyRaw();
+        if (!raw) { localReply(txt, 'There is nothing to save yet, sir. Ask me something first.'); return true; }
+        const n = addNote(titleFromText(raw), raw);
+        localReply(txt, 'Done, sir. I saved my last answer in Notes.');
+        snack('Saved to Notes', 'Open', () => openNotes(n.id));
+        return true;
+      }
+      pendingNote = { title: titleFromTopic(topic), at: Date.now() };
+      runNoteSend(titleFromTopic(topic));
+      return true;
+    };
+
+    // Notes button in the side menu
+    const settingsBtn = document.getElementById('sidebar-settings-btn');
+    if (settingsBtn && !document.getElementById('jv-notes-btn')) {
+      const nb = document.createElement('button');
+      nb.type = 'button';
+      nb.id = 'jv-notes-btn';
+      nb.className = settingsBtn.className;
+      nb.innerHTML = svg('doc', 16) + '<span>Notes</span>';
+      nb.onclick = () => { const bd = document.getElementById('sidebar-backdrop'); if (bd) bd.click(); openNotes(); };
+      settingsBtn.parentElement.insertBefore(nb, settingsBtn);
+    }
+
+    form.addEventListener('submit', e => { if (tryDraw() || tryCall() ||
+   input.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && (tryDraw() || tryCall() || tryNote() || trySearch())) { e.preventDefault(); e.stopImmediatePropagation(); }
     }, true);
 
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1577,11 +1950,17 @@
       if (generating()) { busy = true; return; }
       if (!busy) return;
       busy = false;
+      if (pendingNote) {
+        const pn = pendingNote; pendingNote = null;
+        const raw = Date.now() - pn.at < 5 * 60 * 1000 ? lastReplyRaw() : null;
+        if (raw && raw.trim()) { const n = addNote(pn.title, raw); snack('Saved to Notes', 'Open', () => openNotes(n.id)); }
+        else toast('Could not save the note', 2500);
+      }
       if (!speakReply) return;
       const replies = list.querySelectorAll('.markdown-body');
       if (!replies.length) return;
       const copy = replies[replies.length - 1].cloneNode(true);
-      copy.querySelectorAll('.think-block, pre').forEach(el => el.remove());
+      copy.querySelectorAll('.think-block, .jv-card, pre').forEach(el => el.remove());
       speak(copy.textContent);
     }).observe(stopIcon, { attributes: true, attributeFilter: ['class'] });
   }
@@ -1589,3 +1968,4 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
+  
