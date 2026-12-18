@@ -1,0 +1,9 @@
+{
+  "openrouter": "",
+  "model": "",
+  "eleven": "",
+  "elevenVoice": "",
+  "searchapi": "",
+  "horde": "0000000000",
+  "limits": { "chat": 80, "voiceChars": 8000, "search": 15 }
+}

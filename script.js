@@ -1,5 +1,18 @@
 // Jarvis add-on: voice typing, voice chat, ElevenLabs voice (falls back to browser voice), pictures, web search, camera, helmet avatar
 (() => {
+  // If something in this file ever breaks, show a small red message instead of failing silently
+  window.addEventListener('error', e => {
+    try {
+      if (!e.filename || !/script\.js/.test(e.filename)) return;
+      const b = document.createElement('div');
+      b.textContent = 'Jarvis add-on error: ' + e.message + ' (line ' + e.lineno + ')';
+      b.style.cssText = 'position:fixed;left:8px;right:8px;top:8px;z-index:10050;background:#b91c1c;color:#fff;padding:10px 12px;border-radius:12px;font:13px system-ui,sans-serif';
+      b.onclick = () => b.remove();
+      document.body.appendChild(b);
+      setTimeout(() => b.remove(), 12000);
+    } catch (x) {}
+  });
+
   const HELMET_IMG = 'helmet.jpg';   // your helmet picture, same folder as index.html
   const ALWAYS_SPEAK = true;         // true = speak every reply, false = only when you used the mic
   const LANG_IN = 'en-IN';           // default language you speak (change it in the voice-chat settings)
@@ -18,6 +31,70 @@
     get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
     set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }
   };
+
+  // ---------- Shared keys: filled in for every visitor from keys.json ----------
+  const SHARED_KEYS = { chat: 'jarvis_openrouter_api_key', model: 'jarvis_openrouter_model', search: 'jarvis_searchapi_key', horde: 'jarvis_horde_key' };
+  let SHARED = {};
+  let LIM = { chat: 80, voiceChars: 8000, search: 15 };   // per browser, per day, only while the shared keys are used (0 = no limit)
+
+  // Fill a saved value only when it is empty or still the one we filled earlier (never overwrite a visitor's own key)
+  function applyOne(lsKey, val) {
+    if (!val) return false;
+    const prevKey = 'jv_shared_prev_' + lsKey, prev = store.get(prevKey), cur = store.get(lsKey);
+    if (cur && cur !== prev) return false;
+    store.set(prevKey, val);
+    if (cur === val) return false;
+    store.set(lsKey, val);
+    return true;
+  }
+  const usingShared = (lsKey, val) => !!val && store.get(lsKey) === val;
+  function bumpUse(kind, n) {
+    try {
+      const k = 'jv_use_' + new Date().toISOString().slice(0, 10);
+      Object.keys(localStorage).forEach(x => { if (x.indexOf('jv_use_') === 0 && x !== k) localStorage.removeItem(x); });
+      const u = JSON.parse(store.get(k) || '{}');
+      u[kind] = (u[kind] || 0) + n;
+      store.set(k, JSON.stringify(u));
+      return u[kind];
+    } catch (e) { return 0; }
+  }
+  function refreshApiFields() {
+    [['jv-el-key', LS_KEY, ''], ['jv-el-voice', LS_VOICE, DEFAULT_VOICE], ['jv-search-key', SHARED_KEYS.search, ''], ['jv-horde-key', SHARED_KEYS.horde, '0000000000']].forEach(([id, k, def]) => {
+      const el = document.getElementById(id);
+      if (el) el.value = store.get(k) || def;
+    });
+  }
+  (async () => {
+    try {
+      const res = await fetch('keys.json', { cache: 'no-store' });
+      if (!res.ok) return;
+      const cfg = await res.json();
+      SHARED = {
+        openrouter: cfg.openrouter || '', model: cfg.model || '', eleven: cfg.eleven || '',
+        elevenVoice: cfg.elevenVoice || '', searchapi: cfg.searchapi || '', horde: cfg.horde || ''
+      };
+      if (cfg.limits && typeof cfg.limits === 'object') LIM = Object.assign(LIM, cfg.limits);
+      let reload = false;
+      if (applyOne(SHARED_KEYS.chat, SHARED.openrouter)) reload = true;
+      if (applyOne(SHARED_KEYS.model, SHARED.model)) reload = true;
+      applyOne(LS_KEY, SHARED.eleven);
+      applyOne(LS_VOICE, SHARED.elevenVoice);
+      applyOne(SHARED_KEYS.search, SHARED.searchapi);
+      applyOne(SHARED_KEYS.horde, SHARED.horde);
+      refreshApiFields();
+      // The chat app reads its own key only when the page starts, so reload once when it changed
+      if (reload) {
+        try {
+          if (!sessionStorage.getItem('jv_shared_reload')) {
+            sessionStorage.setItem('jv_shared_reload', '1');
+            sessionStorage.setItem('jv_skip_splash', '1');
+            sessionStorage.setItem('jv_keep_chat', '1');
+            location.reload();
+          }
+        } catch (e) {}
+      }
+    } catch (e) { console.warn('keys.json not loaded:', e); }
+  })();
 
   // ---------- Avatar styles ----------
   const style = document.createElement('style');
@@ -169,12 +246,16 @@
       .trim();
   }
 
-  let warned = false;
+  let warned = false, limitWarned = false;
   async function speak(text) {
     text = trimText(cleanForSpeech(text));
     if (!text) return;
     const key = store.get(LS_KEY);
     if (!key) return browserSpeak(text);
+    if (usingShared(LS_KEY, SHARED.eleven) && LIM.voiceChars && bumpUse('voice', text.length) > LIM.voiceChars) {
+      if (!limitWarned) { limitWarned = true; toast('Shared voice limit reached for today. Using the basic voice. Add your own ElevenLabs key in Settings for more.', 5000); }
+      return browserSpeak(text);
+    }
     try {
       await elevenSpeak(text, key);
     } catch (err) {
@@ -623,6 +704,7 @@
   async function searchWeb(q) {
     const key = store.get(LS_SKEY).trim();
     if (!key) throw new Error('Add your SearchApi.io key in Settings first.');
+    if (usingShared(LS_SKEY, SHARED.searchapi) && LIM.search && bumpUse('search', 1) > LIM.search) throw new Error('Daily search limit reached for the shared key. Add your own SearchApi key in Settings.');
     const url = 'https://www.searchapi.io/api/v1/search?engine=google&num=5&q=' + encodeURIComponent(q) +
       '&api_key=' + encodeURIComponent(key);
     let res;
@@ -648,6 +730,10 @@
     try {
       const url = typeof input === 'string' ? input : (input && input.url) || '';
       if (/openrouter\.ai\/api\/v1\/chat\/completions/.test(url) && init && typeof init.body === 'string') {
+        if (usingShared(SHARED_KEYS.chat, SHARED.openrouter) && LIM.chat && bumpUse('chat', 1) > LIM.chat) {
+          return Promise.resolve(new Response(JSON.stringify({ error: { message: 'Daily limit reached for the shared Jarvis key. Add your own OpenRouter key in Settings to keep chatting.' } }),
+            { status: 429, headers: { 'Content-Type': 'application/json' } }));
+        }
         const body = JSON.parse(init.body);
         if (Array.isArray(body.messages)) {
           const sys = body.messages.find(m => m.role === 'system');
@@ -681,6 +767,7 @@
       '<button type="button" id="jv-install" style="display:none;margin-top:8px" class="px-4 py-2 rounded-xl text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white cursor-pointer">Install Jarvis on this phone</button>' +
       '<p class="text-[11px] text-gray-400 mt-1">Or use Chrome menu, Install app. Then press and hold the Jarvis icon for Chat with Jarvis.</p></div>' +
       '<div class="pt-1 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Voice, search and pictures</div>' +
+      '<p class="text-[11px] text-gray-400">These may be filled in for you by the site owner. Type your own key to replace them.</p>' +
       '<div><label for="jv-el-key" class="' + lab + '">ElevenLabs API Key (Jarvis voice)</label>' +
       '<input id="jv-el-key" type="password" autocomplete="off" placeholder="sk_..." class="' + cls + '" />' +
       '<p class="' + hint + '">Leave empty to use the basic browser voice.</p></div>' +
