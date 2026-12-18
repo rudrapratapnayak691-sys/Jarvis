@@ -1,9 +1,9 @@
 {
-  "openrouter": "",
-  "model": "",
-  "eleven": "",
-  "elevenVoice": "",
-  "searchapi": "",
+  "openrouter": "AQ.Ab8RN6INLoyvjWpKYTCFFPdoOEn_z-tFeA_vdXBAvMtKDcyDMA",
+  "model": "nvidia/nemotron-3.5-lightning:free",
+  "eleven": "sk_eab8d21f8caf333248c885fd97a4ea73c30608b98d674c45",
+  "elevenVoice": "iP95p4xoKVk53GoZ742B",
+  "searchapi": "ZxK8RdFusshLjKGy52hMA6MF",
   "horde": "0000000000",
-  "limits": { "chat": 80, "voiceChars": 8000, "search": 15 }
+  "limits": { "chat": 0, "voiceChars": 0, "search": 0 }
 }
