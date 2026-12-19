@@ -75,6 +75,18 @@
       };
       if (cfg.limits && typeof cfg.limits === 'object') LIM = Object.assign(LIM, cfg.limits);
       let reload = false;
+      // OpenRouter keys start with sk-or-. Anything else (a Google key pasted by mistake, ...) would only give visitors an error.
+      if (SHARED.openrouter && !/^sk-or-/.test(SHARED.openrouter)) {
+        console.warn('keys.json: "openrouter" does not look like an OpenRouter key (it should start with sk-or-). Ignoring it.');
+        SHARED.openrouter = '';
+      }
+      if (!SHARED.openrouter) {
+        const pk = 'jv_shared_prev_' + SHARED_KEYS.chat, prevKey = store.get(pk);
+        if (prevKey && store.get(SHARED_KEYS.chat) === prevKey) {   // remove a bad key we filled in earlier
+          try { localStorage.removeItem(SHARED_KEYS.chat); localStorage.removeItem(pk); } catch (e) {}
+          reload = true;
+        }
+      }
       if (applyOne(SHARED_KEYS.chat, SHARED.openrouter)) reload = true;
       if (applyOne(SHARED_KEYS.model, SHARED.model)) reload = true;
       applyOne(LS_KEY, SHARED.eleven);
@@ -85,8 +97,9 @@
       // The chat app reads its own key only when the page starts, so reload once when it changed
       if (reload) {
         try {
-          if (!sessionStorage.getItem('jv_shared_reload')) {
-            sessionStorage.setItem('jv_shared_reload', '1');
+          const tag = SHARED.openrouter + '|' + SHARED.model;
+          if (sessionStorage.getItem('jv_shared_reload') !== tag) {
+            sessionStorage.setItem('jv_shared_reload', tag);
             sessionStorage.setItem('jv_skip_splash', '1');
             sessionStorage.setItem('jv_keep_chat', '1');
             location.reload();
@@ -1384,6 +1397,20 @@
       #sidebar, #chat-container.jv-swap, #jv-sheet .jv-sp, #jv-sheet .jv-sb, #settings-modal.flex, #settings-modal.flex > div { animation:none !important; transition:none !important; }
     }`;
   document.head.appendChild(uiCss);
+
+  // Make the Settings window scroll (it is long now), with the title and Save buttons always visible
+  const modalCss = document.createElement('style');
+  modalCss.textContent = `
+    #settings-modal > div, #system-prompt-modal > div, #rename-modal > div {
+      max-height:calc(100vh - 32px); max-height:calc(100dvh - 32px);
+      overflow-y:auto !important; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
+    #settings-modal > div > div:first-child, #system-prompt-modal > div > div:first-child {
+      position:sticky; top:0; z-index:2; background:#fff; }
+    .dark #settings-modal > div > div:first-child, .dark #system-prompt-modal > div > div:first-child { background:#1e1f20; }
+    #settings-form > div:last-child { position:sticky; bottom:0; z-index:2; background:#fff;
+      margin:0 -20px -20px !important; padding:12px 20px 16px; border-top:1px solid rgba(128,128,128,.2); }
+    .dark #settings-form > div:last-child { background:#1e1f20; }`;
+  document.head.appendChild(modalCss);
 
   const NEW_CHAT_AFTER_MS = 5 * 60 * 1000;   // coming back after this long opens a new chat
   let sheet = null;
